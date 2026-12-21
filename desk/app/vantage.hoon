@@ -21,6 +21,7 @@
 ::    POST  /api/install/<ship>/<d>  install a published desk
 ::    POST  /api/ally/<ship>         look up what a ship publishes
 ::    POST  /api/hark/seen           mark all notifications read
+::    POST  /api/hi/<ship>           |hi, from the pals tray
 ::
 /-  docket
 /+  default-agent, dbug, server
@@ -133,6 +134,19 @@
 ::
 ++  jr  |=(j=json (json-response:gen:server j))
 ::
+::  +manifest: lets browsers install vantage as its own app window
+::
+++  manifest
+  ^-  @t
+  '''
+  {"name":"Vantage","short_name":"Vantage","description":"A desktop for your ship",
+   "start_url":"/apps/vantage/","scope":"/apps/vantage/","display":"standalone",
+   "background_color":"#000000","theme_color":"#000000",
+   "icons":[{"src":"/apps/vantage/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+            {"src":"/apps/vantage/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},
+            {"src":"/apps/vantage/icon.svg","sizes":"any","type":"image/svg+xml"}]}
+  '''
+::
 ++  status
   |=  code=@ud
   ^-  simple-payload:http
@@ -147,18 +161,44 @@
     |=  p=simple-payload:http
     ^-  (list card)
     (give-simple-payload:app:server eyre-id p)
-  ?.  authenticated.req
-    [(give (login-redirect:gen:server request.req)) state]
   =/  rl  (parse-request-line:server url.request.req)
   =/  site=(list @t)
     ?.  ?=([%apps %vantage *] site.rl)  ~
     t.t.site.rl
   =?  site  =(site ~[''])  ~
+  ::  the install manifest, icons and fonts are public: browsers fetch the
+  ::  manifest without cookies, and none of it says anything about the ship
+  ?+    site
+    ?.  authenticated.req
+      [(give (login-redirect:gen:server request.req)) state]
+    (private give req rl site)
+  ::
+      [%manifest ~]  [(give (respond 'application/manifest+json' (as-octs:mimes:html manifest))) state]
+      [%icon ~]      [(give (respond 'image/svg+xml' (file /web/icon/svg))) state]
+      [%icon-192 ~]  [(give (respond 'image/png' (file /web/icon-192/png))) state]
+      [%icon-512 ~]  [(give (respond 'image/png' (file /web/icon-512/png))) state]
+      [%fonts @ ~]
+    =/  n  (slaw %tas i.t.site)
+    =/  pax=path  ?~(n /web/fonts/x/woff2 /web/fonts/[u.n]/woff2)
+    ?.  &(?=(^ n) .^(? %cu (bp q.byk.bowl pax)))
+      [(give not-found:gen:server) state]
+    :_  state
+    %-  give
+    :-  [200 ~[['content-type' 'font/woff2'] ['cache-control' 'public, max-age=604800']]]
+    `.^(octs %cx (bp q.byk.bowl pax))
+  ==
+::
+++  private
+  |=  $:  give=$-(simple-payload:http (list card))
+          req=inbound-request:eyre
+          rl=request-line:server
+          site=(list @t)
+      ==
+  ^-  (quip card state-0)
   ?+    site  [(give not-found:gen:server) state]
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
       [%style ~]  [(give (respond 'text/css' (file /web/style/css))) state]
-      [%icon ~]   [(give (respond 'image/svg+xml' (file /web/icon/svg))) state]
       [%api *]
     =/  rev=(unit @ud)
       =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))
@@ -298,6 +338,17 @@
     :_  state
     :-  :*  %pass  /ally/(scot %p u.who)  %agent  [our.bowl %treaty]
             %poke  %ally-update-0  !>(`ally-diff`[%add u.who])
+        ==
+    (give (status 204))
+  ::
+      [%hi @ ~]
+    ::  say hi, like |hi
+    ?.  post  [(give (status 405)) state]
+    =/  who  (slaw %p i.t.pax)
+    ?~  who  nope
+    :_  state
+    :-  :*  %pass  /hi/(scot %p u.who)  %agent  [our.bowl %hood]
+            %poke  %helm-send-hi  !>([u.who ~])
         ==
     (give (status 204))
   ::

@@ -66,6 +66,13 @@ const P = {
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   layers: '<path d="m12 4 9 5-9 5-9-5zM3 14l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   power: '<path d="M12 3v8M7 6a7 7 0 1 0 10 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  users: '<circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M15.5 5a3 3 0 0 1 0 6M17 14.2c2.4.6 4 2.8 4 5.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  moon: '<path d="M19 15A8 8 0 0 1 9 5a8 8 0 1 0 10 10z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  hand: '<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V5.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 13.5a1.5 1.5 0 0 1 2.6-1.4L8 14" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  msg: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.5 7.6C4.3 9.2 3 12 3 12s4 6 9 6a9 9 0 0 0 3.6-.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  check: '<path d="m5 12 5 5 9-10" fill="none" stroke="currentColor" stroke-width="2"/>',
 };
 const icon = (n, cls) => { const s = h('span', { class: 'ico' + (cls ? ' ' + cls : '') }); s.innerHTML = '<svg viewBox="0 0 24 24">' + (P[n] || '') + '</svg>'; return s; };
 
@@ -134,8 +141,14 @@ const S = {
   hark: { yarns: [], n: 0 },
   allies: {}, treaties: {},
   crypto: null, weather: null,
+  installPrompt: null,
   L: null, // layout (persisted in the agent)
 };
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installPrompt = e; });
+async function installApp() {
+  if (!S.installPrompt) return toast('Use your browser menu: Install / Add to home screen');
+  S.installPrompt.prompt(); await S.installPrompt.userChoice.catch(() => { }); S.installPrompt = null;
+}
 const SYS = {
   explorer: { title: 'Explorer', icon: 'layers', w: 980, h: 620 },
   center: { title: 'App Center', icon: 'store', w: 900, h: 600 },
@@ -151,9 +164,15 @@ function defLayout() {
     windows: [], widgets: [],
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
-    prefs: { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f' },
+    prefs: {
+      theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f',
+      net: false,          // outside requests (weather, markets): off until asked for
+      dnd: false, muted: [], sysnote: false,
+      hidden: [], autostart: [],
+    },
     recent: [],
-    geo: {}, // per app: where and how big its window last was
+    seen: {},     // desk -> hash we last showed: an OTA past it marks the app "updated"
+    devices: {},  // per screen: its windows, where each app opens, widget spots
   };
 }
 function defWidgets() {
@@ -161,11 +180,27 @@ function defWidgets() {
   return [
     { id: rid(), type: 'clock', x, y: 16 },
     { id: rid(), type: 'vitals', x, y: 206 },
-    { id: rid(), type: 'crypto', x: x - 266, y: 16 },
-    { id: rid(), type: 'weather', x: x - 266, y: 170 },
-    { id: rid(), type: 'notifs', x: x - 266, y: 330 },
+    { id: rid(), type: 'notifs', x: x - 266, y: 16 },
     { id: rid(), type: 'notes', x, y: 420 },
   ];
+}
+/* each screen size keeps its own arrangement: open windows, where each app
+   opens, where widgets sit. a new screen starts from the most similar one */
+const DEVKEY = `${screen.width}x${screen.height}`;
+function dev() {
+  const L = S.L; L.devices = L.devices || {};
+  let d = L.devices[DEVKEY];
+  if (!d) {
+    const [w0, h0] = [screen.width, screen.height];
+    const dist = k => { const [a, b] = k.split('x').map(Number); return Math.abs(a - w0) + Math.abs(b - h0); };
+    const near = Object.keys(L.devices).sort((a, b) => dist(a) - dist(b))[0];
+    d = L.devices[DEVKEY] = near
+      ? { windows: [], geo: { ...L.devices[near].geo }, wpos: { ...L.devices[near].wpos } }
+      : { windows: L.windows || [], geo: L.geo || {}, wpos: {} }; // the single layout from before screens
+    delete L.windows; delete L.geo;
+  }
+  d.geo = d.geo || {}; d.wpos = d.wpos || {}; d.windows = d.windows || [];
+  return d;
 }
 let saveLocalOnly = new URLSearchParams(location.search).has('nosave'); // ?nosave: try things without touching the saved desktop
 const TAB = rid();
@@ -210,11 +245,34 @@ async function loadDesks() {
   try {
     const ds = await api('/desks');
     ds.sort((a, b) => ((a.docket && a.docket.title) || a.desk).localeCompare((b.docket && b.docket.title) || b.desk));
+    const before = S.byDesk;
     S.desks = ds; S.byDesk = Object.fromEntries(ds.map(d => [d.desk, d]));
     checkUpdate();
+    trackUpdates(before);
     emit('desks');
   } catch { }
 }
+/* an app that updated over the air since we last showed it gets a dot,
+   and a toast when it happens while we watch */
+function trackUpdates(before) {
+  const seen = S.L.seen = S.L.seen || {};
+  let dirty = false;
+  for (const d of S.desks) {
+    if (seen[d.desk] === undefined) { seen[d.desk] = d.hash; dirty = true; continue; }
+    const was = before[d.desk];
+    if (was && was.hash !== d.hash && d.sync && d.desk !== 'vantage' && d.docket) {
+      const a = appInfo(d.desk);
+      richToast(d.desk, [h('b', null, a.title), ' updated'], () => whatChanged(d.desk), 'What changed');
+    }
+  }
+  if (dirty) saveLayout();
+}
+const isUpdated = desk => { const d = S.byDesk[desk], v = S.L.seen && S.L.seen[desk]; return !!(d && d.sync && v && v !== d.hash); };
+function markSeen(desk) {
+  const d = S.byDesk[desk]; if (!d || !S.L.seen || S.L.seen[desk] === d.hash) return;
+  S.L.seen[desk] = d.hash; saveLayout(); renderTasks(); if (LAUNCH) LAUNCH.draw();
+}
+const whatChanged = desk => openSys('explorer', { desk, tab: 'history', diffRev: 'latest' });
 /* this page is stale once %vantage's desk hash moves: offer a reload */
 let bootHash = null, updShown = false;
 function checkUpdate() {
@@ -234,8 +292,9 @@ async function syncLayout() {
     const r = await api('/layout');
     if (!r || r.by === TAB || !(r.at > savedAt)) return;
     savedAt = r.at;
-    const mine = S.L.windows;
-    S.L = Object.assign(defLayout(), r, { windows: mine });
+    const mine = dev();
+    S.L = Object.assign(defLayout(), r);
+    S.L.devices = Object.assign({}, r.devices, { [DEVKEY]: mine });
     S.L.prefs = Object.assign(defLayout().prefs, r.prefs || {});
     applyPrefs(); renderWidgets(); renderTasks(); renderTray();
   } catch { }
@@ -248,14 +307,148 @@ async function loadVitals() {
     emit('vitals');
   } catch { emit('vitals'); }
 }
+let knownYarns = null; // ids we've already shown; null until the first load
 async function loadHark() {
   try {
     const c = await scry('hark', '/all/latest');
     const ys = Object.values(c.yarns || {}).sort((a, b) => b.time - a.time);
     S.hark = { yarns: ys, n: ys.length };
+    if (knownYarns) ys.filter(y => !knownYarns.has(y.id)).slice(0, 4).reverse().forEach(notify);
+    knownYarns = new Set([...(knownYarns || []), ...ys.map(y => y.id)]);
     emit('hark');
   } catch { }
 }
+const loadHarkSoon = debounce(loadHark, 400);
+function onHark(j) { // a fact from %hark /ui
+  const add = j && j['add-yarn'];
+  if (add && add.yarn && knownYarns && !knownYarns.has(add.yarn.id)) {
+    const y = add.yarn;
+    knownYarns.add(y.id);
+    S.hark.yarns = [y, ...S.hark.yarns.filter(x => x.id !== y.id)]; S.hark.n = S.hark.yarns.length;
+    emit('hark'); notify(y);
+  } else loadHarkSoon();
+}
+const yarnDesk = y => (y.rope && y.rope.desk) || '';
+const isMuted = desk => S.L.prefs.muted.includes(desk);
+function unreadBy() {
+  const m = {};
+  for (const y of S.hark.yarns) { const d = yarnDesk(y); if (!isMuted(d)) m[d] = (m[d] || 0) + 1; }
+  return m;
+}
+const yarnPlain = y => (y.con || []).map(c => typeof c === 'string' ? c : c.ship || c.emph || '').join('');
+function notify(y) {
+  const desk = yarnDesk(y), p = S.L.prefs;
+  if (p.dnd || isMuted(desk)) return;
+  richToast(S.byDesk[desk] ? desk : 'sys:monitor', yarnText(y), () => openYarn(y), null, 7000);
+  if (p.sysnote && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+    const a = appInfo(desk);
+    try {
+      const n = new Notification(a ? a.title : 'Urbit', { body: yarnPlain(y), icon: (a && a.image) || BASE + '/icon-192.png', tag: y.id });
+      n.onclick = () => { window.focus(); openYarn(y); n.close(); };
+    } catch { }
+  }
+}
+async function sawRope(y) {
+  S.hark.yarns = S.hark.yarns.filter(x => !(x.rope && y.rope && x.rope.desk === y.rope.desk && x.rope.thread === y.rope.thread));
+  S.hark.n = S.hark.yarns.length; emit('hark');
+  try { await CH.poke('hark', 'hark-action', { 'saw-rope': y.rope }); } catch { }
+  setTimeout(loadHark, 1200);
+}
+async function sawDesk(desk) {
+  S.hark.yarns = S.hark.yarns.filter(x => yarnDesk(x) !== desk); S.hark.n = S.hark.yarns.length; emit('hark');
+  try { await CH.poke('hark', 'hark-action', { 'saw-seam': { desk } }); } catch { }
+  setTimeout(loadHark, 1200);
+}
+
+/* ================= live connection (eyre channel) =================
+   %hark and %docket push to us as things happen; polling stays as a slow fallback */
+const CH = (() => {
+  let uid = null, es = null, id = 0, acked = 0, retry = 0, live = false, timer = null;
+  const subs = [], byId = {}, pokes = {};
+  const ship = () => S.vitals && S.vitals.ship.slice(1);
+  const put = acts => fetch('/~/channel/' + uid, { method: 'PUT', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(acts) });
+  const subAct = s => { s.id = ++id; byId[s.id] = s; return { id: s.id, action: 'subscribe', ship: ship(), app: s.app, path: s.path }; };
+  async function open() {
+    timer = null;
+    if (!ship()) { timer = setTimeout(open, 2000); return; }
+    uid = Date.now() + '-' + rid(); acked = 0;
+    try {
+      const r = await put(subs.map(subAct));
+      if (!r.ok) throw 0;
+      es = new EventSource('/~/channel/' + uid, { withCredentials: true });
+      es.onopen = () => { live = true; retry = 0; emit('live'); };
+      es.onmessage = msg;
+      es.onerror = fail;
+    } catch { fail(); }
+  }
+  function msg(e) {
+    const n = +e.lastEventId || 0;
+    if (n - acked >= 20) { acked = n; put([{ id: ++id, action: 'ack', 'event-id': n }]).catch(() => { }); }
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.response === 'diff' && byId[m.id]) byId[m.id].on(m.json);
+    else if (m.response === 'quit' && byId[m.id]) { const s = byId[m.id]; delete byId[m.id]; put([subAct(s)]).catch(fail); }
+    else if (m.response === 'poke' && pokes[m.id]) { const pk = pokes[m.id]; delete pokes[m.id]; m.err ? pk.no(new Error('nack')) : pk.ok(); }
+  }
+  function fail() {
+    live = false; emit('live');
+    if (es) { es.close(); es = null; }
+    if (!timer) timer = setTimeout(open, Math.min(30000, 1000 * 2 ** retry++));
+  }
+  addEventListener('pagehide', () => { if (uid) fetch('/~/channel/' + uid, { method: 'PUT', keepalive: true, credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: ++id, action: 'delete' }]) }); });
+  return {
+    watch(app, path, on) { subs.push({ app, path, on }); },
+    start() { if (!uid && !timer) open(); },
+    get live() { return live; },
+    poke(app, mark, json) {
+      if (!uid) return Promise.reject(new Error('no channel'));
+      const pid = ++id;
+      return new Promise((ok, no) => {
+        pokes[pid] = { ok, no };
+        put([{ id: pid, action: 'poke', ship: ship(), app, mark, json }]).then(r => { if (!r.ok) no(new Error('http ' + r.status)); }).catch(no);
+        setTimeout(() => { if (pokes[pid]) { delete pokes[pid]; ok(); } }, 8000); // no ack (stream down): assume it landed
+      });
+    },
+  };
+})();
+
+/* ================= pals ================= */
+const PALS = { ok: false, list: [], st: {}, at: 0 };
+async function loadPals() {
+  try {
+    const j = await scry('pals', '/json');
+    const out = Object.keys(j.outgoing || {}).map(x => x.replace(/^~/, '')), inc = Object.keys(j.incoming || {}).map(x => x.replace(/^~/, ''));
+    PALS.list = [...new Set([...out, ...inc])].sort().map(x => ({ ship: '~' + x, mutual: out.includes(x) && inc.includes(x), theirs: !out.includes(x) }));
+    PALS.ok = true;
+  } catch { PALS.ok = false; }
+  emit('pals');
+}
+/* reachability, via landscape's %vitals: poke a check, read the verdict a bit later */
+async function checkPals() {
+  if (!PALS.ok || !PALS.list.length) return;
+  PALS.at = Date.now();
+  const ships = PALS.list.slice(0, 40).map(p => p.ship);
+  // a check from the last 10 minutes is good enough to show while we run a fresh one
+  await Promise.all(ships.map(async s => {
+    try { const v = await scry('vitals', '/ship/' + s); const c = v.status && v.status.complete; if (c && c !== 'no-data' && Date.now() - v.timestamp < 600e3) PALS.st[s] = c === 'yes' ? 'online' : 'offline'; } catch { }
+  }));
+  ships.forEach(s => { if (!PALS.st[s]) PALS.st[s] = 'checking'; });
+  emit('pals');
+  await Promise.all(ships.map(s => CH.poke('vitals', 'run-check', s).catch(() => { })));
+  for (const wait of [4000, 8000, 15000]) {
+    await new Promise(r => setTimeout(r, wait));
+    await Promise.all(ships.map(async s => {
+      try {
+        const v = await scry('vitals', '/ship/' + s);
+        const c = v.status && v.status.complete;
+        if (c === 'yes') PALS.st[s] = 'online'; else if (c && c !== 'no-data') PALS.st[s] = 'offline';
+      } catch { PALS.st[s] = 'unknown'; }
+    }));
+    emit('pals');
+  }
+  ships.forEach(s => { if (PALS.st[s] === 'checking') PALS.st[s] = 'unknown'; });
+  emit('pals');
+}
+const palsOnline = () => PALS.list.filter(p => PALS.st[p.ship] === 'online').length;
 
 /* tiny pub/sub so open views redraw when data lands */
 const subs = {};
@@ -263,6 +456,20 @@ const on = (ev, f) => { (subs[ev] = subs[ev] || new Set()).add(f); return () => 
 const emit = ev => { (subs[ev] || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); };
 
 /* ================= toasts / menus / popups ================= */
+/* a banner with an app icon; click it to act on it */
+function richToast(key, body, onGo, goLabel, ms = 6000) {
+  const box = $('#toasts'); if (!box) return;
+  while (box.children.length > 4) box.firstChild.remove();
+  let t;
+  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 200); };
+  t = h('div', { class: 'toast rich', onclick: e => { if (e.target.closest('.x')) return; close(); onGo && onGo(); } },
+    appIcon(key, 'sm'), h('div', { class: 'grow tb' }, body),
+    goLabel ? h('span', { class: 'go' }, goLabel) : null,
+    h('button', { class: 'x', title: 'Dismiss', onclick: close }, icon('x')));
+  box.append(t);
+  let tm = setTimeout(close, ms);
+  t.onmouseenter = () => clearTimeout(tm); t.onmouseleave = () => { tm = setTimeout(close, 2500); };
+}
 function toast(msg, kind = '') {
   const t = h('div', { class: 'toast ' + kind }, msg);
   $('#toasts').append(t);
@@ -332,7 +539,7 @@ function openWin(spec) {
   const { W, H } = area();
   const s = SYS[spec.kind];
   // reopen an app where, and as big as, it was last time; else cascade
-  const g = !spec.restoring && S.L.geo && S.L.geo[appKey(spec)];
+  const g = !spec.restoring && dev().geo[appKey(spec)];
   let at = cascade();
   if (g) {
     at = { x: g.x, y: g.y, w: g.w, h: g.h, mode: g.mode || 'normal' };
@@ -422,8 +629,7 @@ function topWin(except) {
 }
 function minimize(w) { w.min = true; place(w); if (WM.focus === w) focusWin(topWin(w)); renderTasks(); saveLayout(); }
 function rememberGeo(w) {
-  if (!S.L.geo) S.L.geo = {};
-  S.L.geo[appKey(w)] = { x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h), mode: w.mode };
+  dev().geo[appKey(w)] = { x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h), mode: w.mode };
 }
 function toggleMax(w) {
   w.el.classList.add('anim');
@@ -527,7 +733,7 @@ function resizeStart(e, w, d) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 function persistWindows() {
-  S.L.windows = [...WM.wins.values()].sort((a, b) => a.z - b.z).map(w => ({
+  dev().windows = [...WM.wins.values()].sort((a, b) => a.z - b.z).map(w => ({
     kind: w.kind, desk: w.desk, url: w.kind === 'app' ? w.url : undefined, opts: w.opts,
     x: w.x, y: w.y, w: w.w, h: w.h, mode: w.mode, min: w.min, focus: WM.focus === w,
   }));
@@ -539,6 +745,7 @@ function openApp(desk, { url, fresh } = {}) {
   if (desk.startsWith('sys:')) return openSys(desk.slice(4));
   const d = S.byDesk[desk];
   if (d && d.zest !== 'live') { toast(`${desk} is ${d.zest === 'held' ? 'suspended' : 'not running'}`, 'bad'); return; }
+  markSeen(desk);
   if (!fresh && !url) {
     const ex = [...WM.wins.values()].filter(w => w.kind === 'app' && w.desk === desk).sort((a, b) => b.z - a.z)[0];
     if (ex) { focusWin(ex); return ex; }
@@ -563,9 +770,10 @@ function togglePin(k) {
   S.L.pinned = isPinned(k) ? S.L.pinned.filter(x => x !== k) : [...S.L.pinned, k];
   renderTasks(); saveLayout();
 }
-let dragKey = null;
+let dragKey = null, UNREAD = {};
 function renderTasks() {
   const box = $('#tasks'); if (!box) return;
+  UNREAD = unreadBy();
   const groups = new Map();
   for (const k of S.L.pinned) if (appInfo(k)) groups.set(k, []);
   for (const w of [...WM.wins.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
@@ -575,6 +783,7 @@ function renderTasks() {
   for (const [k, ws] of groups) {
     const a = appInfo(k); if (!a) continue;
     const active = WM.focus && ws.includes(WM.focus) && !WM.focus.min;
+    const un = UNREAD[k] || 0, upd = !a.sys && isUpdated(k);
     const b = h('button', {
       class: 'task' + (isPinned(k) ? ' pin' : '') + (ws.length ? ' run' : '') + (active ? ' active' : ''),
       title: a.title + (ws.length > 1 ? ` (${ws.length})` : ''), draggable: isPinned(k) ? 'true' : null,
@@ -588,7 +797,8 @@ function renderTasks() {
         const p = S.L.pinned.filter(x => x !== dragKey); p.splice(p.indexOf(k), 0, dragKey);
         S.L.pinned = p; renderTasks(); saveLayout();
       },
-    }, appIcon(k), h('span', { class: 'tt' }, a.title));
+    }, appIcon(k), h('span', { class: 'tt' }, a.title + (un ? ` · ${un} new` : '') + (upd ? ' · updated' : '')),
+      un ? h('span', { class: 'nb' }, un > 99 ? '99+' : un) : upd ? h('span', { class: 'ud' }) : null);
     box.append(b);
   }
 }
@@ -613,6 +823,8 @@ function taskMenu(k, ws, x, y) {
     !a.sys ? { label: 'New window', icon: 'plus', on: () => openApp(k, { fresh: true }) } : null,
     !a.sys ? { label: 'Open in new tab', icon: 'pop', on: () => window.open(a.href, '_blank', 'noopener') } : null,
     !a.sys ? { label: 'Inspect', icon: 'info', on: () => inspect(k) } : null,
+    !a.sys && isUpdated(k) ? { label: 'What changed', icon: 'bolt', on: () => { markSeen(k); whatChanged(k); } } : null,
+    UNREAD[k] ? { label: `Mark ${UNREAD[k]} read`, icon: 'check', on: () => sawDesk(k) } : null,
     { label: isPinned(k) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => togglePin(k) },
     ws.length ? '-' : null,
     ws.length ? { label: ws.length > 1 ? `Close ${ws.length} windows` : 'Close window', icon: 'x', danger: true, on: () => ws.forEach(closeWin) } : null,
@@ -665,14 +877,16 @@ function appMenu(btn) {
 function renderTray() {
   const t = $('#tray'); if (!t) return;
   const v = S.vitals, p = S.L.prefs;
-  const blocked = v && v.desksBlocked;
+  const blocked = S.desks.filter(d => d.blocked).length || (v && v.desksBlocked);
+  const pon = palsOnline();
   const netCls = NET.authLost ? 'bad' : !NET.ok ? 'bad' : NET.lat > 800 ? 'warn' : 'ok';
   clear(t,
-    blocked ? h('button', { class: 'hb', title: `${blocked} desk(s) blocked on a kernel update`, onclick: () => openSys('center') }, icon('ota', 'warn'), h('span', { class: 'mono warn' }, blocked)) : null,
+    blocked ? h('button', { class: 'hb', title: `${blocked} desk(s) blocked on a kernel update`, onclick: e => otaPanel(e.currentTarget) }, icon('ota', 'warn'), h('span', { class: 'mono warn' }, blocked)) : null,
+    PALS.ok ? h('button', { class: 'hb', id: 'palbtn', title: 'Pals', onclick: e => palsPanel(e.currentTarget) }, icon('users'), pon ? h('span', { class: 'mono ok' }, pon) : null) : null,
     h('button', { class: 'hb', id: 'netbtn', title: NET.authLost ? 'Session expired — log in again' : NET.ok ? `Ship reachable · ${NET.lat ?? '–'} ms` : 'Ship unreachable', onclick: e => netPanel(e.currentTarget) },
       h('span', { class: 'dot ' + netCls }), h('span', { class: 'mono dim' }, NET.authLost ? 'login' : NET.ok ? (NET.lat ?? '–') + 'ms' : 'offline')),
-    h('button', { class: 'hb', id: 'bellbtn', title: 'Notifications', onclick: e => notifPanel(e.currentTarget) },
-      icon('bell'), S.hark.n ? h('span', { class: 'badge' }, S.hark.n > 99 ? '99+' : S.hark.n) : null),
+    h('button', { class: 'hb', id: 'bellbtn', title: p.dnd ? 'Notifications · do not disturb' : 'Notifications', onclick: e => notifPanel(e.currentTarget) },
+      icon(p.dnd ? 'moon' : 'bell'), (() => { const n = Object.values(unreadBy()).reduce((a, b) => a + b, 0); return n ? h('span', { class: 'badge' + (p.dnd ? ' z' : '') }, n > 99 ? '99+' : n) : null; })()),
     h('button', { class: 'hb', id: 'ccbtn', title: 'Control centre', onclick: e => ccPanel(e.currentTarget) }, icon('sliders')),
     h('button', { class: 'hb', id: 'clkbtn', onclick: e => clockPanel(e.currentTarget) },
       S.L.clocks.slice(0, 2).map(c => h('span', { class: 'clk2', 'data-tz': c.tz, 'data-lbl': c.label }, '')),
@@ -718,26 +932,91 @@ function openYarn(y) {
     openApp(desk, { url: url === href ? undefined : url });
   } else if (wer.startsWith('/')) window.open(wer, '_blank', 'noopener');
 }
-function yarnRow(y) {
+function yarnRow(y, noIcon) {
   return h('div', { class: 'yarn', onclick: () => openYarn(y) },
-    appIcon(y.rope && S.byDesk[y.rope.desk] ? y.rope.desk : 'sys:monitor', 'sm'),
+    noIcon ? null : appIcon(y.rope && S.byDesk[y.rope.desk] ? y.rope.desk : 'sys:monitor', 'sm'),
     h('div', { class: 'grow' }, yarnText(y)),
-    h('span', { class: 't' }, ago(y.time)));
+    h('span', { class: 't' }, ago(y.time)),
+    y.rope ? h('button', { class: 'wb rd', title: 'Mark read', onclick: e => { e.stopPropagation(); sawRope(y); } }, icon('check')) : null);
 }
+/* grouped by app: each group can be cleared or muted; DND silences banners */
 function notifPanel(btn) {
-  const el = h('div', { class: 'pop', id: 'notif' },
-    h('div', { class: 'ph' }, h('span', { class: 'lbl grow' }, 'Notifications'), h('span', { class: 'badge z' }, S.hark.n),
-      h('button', { class: 'btn', onclick: markRead, disabled: !S.hark.n }, 'Mark all read')),
-    h('div', { class: 'plist' }, S.hark.yarns.length ? S.hark.yarns.slice(0, 80).map(yarnRow) : h('div', { class: 'empty' }, 'Nothing new')));
+  const p = S.L.prefs;
+  const draw = () => {
+    const groups = new Map();
+    for (const y of S.hark.yarns) { const d = yarnDesk(y); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(y); }
+    const list = h('div', { class: 'plist' });
+    if (!groups.size) list.append(h('div', { class: 'empty' }, 'Nothing new'));
+    for (const [d, ys] of groups) {
+      const a = appInfo(d), muted = isMuted(d);
+      list.append(h('div', { class: 'ng' + (muted ? ' muted' : '') },
+        h('div', { class: 'ngh' }, appIcon(a ? d : 'sys:monitor', 'sm'), h('span', { class: 'grow' }, a ? a.title : d || 'System'), h('span', { class: 'mono dim' }, ys.length),
+          h('button', { class: 'wb', title: muted ? 'Unmute' : 'Mute banners and badges from this app', onclick: () => { p.muted = muted ? p.muted.filter(x => x !== d) : [...p.muted, d]; saveLayout(); renderTasks(); renderTray(); draw(); } }, icon(muted ? 'bell' : 'eyeoff')),
+          h('button', { class: 'wb', title: 'Mark these read', onclick: () => { sawDesk(d); } }, icon('check'))),
+        ys.slice(0, 12).map(y => yarnRow(y, true)),
+        ys.length > 12 ? h('div', { class: 'faint mono', style: { padding: '2px 10px 6px', fontSize: '10px' } }, `+${ys.length - 12} more`) : null));
+    }
+    const sysOk = 'Notification' in window;
+    clear(el,
+      h('div', { class: 'ph' }, h('span', { class: 'lbl grow' }, 'Notifications'), h('span', { class: 'badge z' }, S.hark.n),
+        h('button', { class: 'btn' + (p.dnd ? ' pri' : ''), title: 'Do not disturb: no banners', onclick: () => { p.dnd = !p.dnd; saveLayout(); renderTray(); draw(); } }, icon('moon'), 'DND'),
+        h('button', { class: 'btn', onclick: markRead, disabled: !S.hark.n }, 'Clear all')),
+      list,
+      sysOk ? h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } },
+        h('label', { class: 'grow row dim', style: { cursor: 'pointer', gap: '6px' } }, h('input', {
+          type: 'checkbox', checked: p.sysnote && Notification.permission === 'granted', onchange: async e => {
+            if (e.target.checked && Notification.permission !== 'granted') { const r = await Notification.requestPermission(); if (r !== 'granted') { toast('Blocked by the browser', 'bad'); e.target.checked = false; return; } }
+            p.sysnote = e.target.checked; saveLayout();
+          }
+        }), 'System notifications when away'),
+        h('span', { class: 'dot ' + (CH.live ? 'ok' : 'warn'), title: CH.live ? 'Live' : 'Polling' })) : null);
+  };
+  const el = h('div', { class: 'pop', id: 'notif' });
+  draw();
+  popUnder(btn, el);
+  const off = on('hark', () => { if (popEl === el) draw(); else off(); });
+}
+/* kernel updates wait on these desks */
+function otaPanel(btn) {
+  const bl = S.desks.filter(d => d.blocked);
+  const el = h('div', { class: 'pop', style: { width: '320px' } },
+    h('div', { class: 'ph' }, icon('ota', 'warn'), h('span', { class: 'lbl grow' }, 'Kernel update waiting')),
+    h('div', { class: 'pad dim', style: { fontSize: '11px' } }, 'A new kernel is ready but these apps haven\'t been updated for it yet. Suspend them to let the update through, or wait for their publishers.'),
+    h('div', { class: 'plist' }, bl.length ? bl.map(d => h('div', { class: 'yarn' }, appIcon(d.desk, 'sm'), h('span', { class: 'grow' }, (appInfo(d.desk) || {}).title || d.desk, h('span', { class: 'faint mono' }, ' %' + d.desk)),
+      h('button', { class: 'btn', onclick: () => { closePop(); inspect(d.desk); } }, 'Inspect'),
+      h('button', { class: 'btn danger', onclick: async () => { if (await confirmAct(`Suspend %${d.desk}? Its data is kept and you can revive it later.`)) { closePop(); kiln('suspend', d.desk); } } }, 'Suspend'))) : h('div', { class: 'empty' }, 'Nothing blocked')));
   popUnder(btn, el);
 }
+function palsPanel(btn) {
+  if (Date.now() - PALS.at > 60e3) checkPals();
+  const draw = () => {
+    const order = { online: 0, checking: 1, unknown: 2, offline: 3 };
+    const ps = [...PALS.list].sort((a, b) => (order[PALS.st[a.ship] || 'unknown'] - order[PALS.st[b.ship] || 'unknown']) || a.ship.localeCompare(b.ship));
+    clear(el,
+      h('div', { class: 'ph' }, h('span', { class: 'lbl grow' }, 'Pals'), h('span', { class: 'mono dim' }, palsOnline() + ' / ' + PALS.list.length + ' online'),
+        h('button', { class: 'wb', title: 'Check again', onclick: () => checkPals() }, icon('refresh'))),
+      h('div', { class: 'plist' }, ps.length ? ps.map(pl => {
+        const st = PALS.st[pl.ship] || 'unknown';
+        return h('div', { class: 'yarn pal' },
+          h('span', { class: 'dot ' + (st === 'online' ? 'ok' : st === 'offline' ? 'bad' : st === 'checking' ? 'warn' : ''), title: st }),
+          h('span', { class: 'grow mono ell', title: pl.ship }, shortShip(pl.ship), pl.theirs ? h('span', { class: 'faint' }, ' · wants to be pals') : !pl.mutual ? h('span', { class: 'faint' }, ' · pending') : null),
+          h('button', { class: 'wb', title: 'Say hi (|hi)', onclick: async e => { e.stopPropagation(); try { await post('/hi/' + pl.ship); toast('hi sent to ' + shortShip(pl.ship), 'ok'); } catch { toast('hi failed', 'bad'); } } }, icon('hand')),
+          h('button', { class: 'wb', title: 'Browse their apps', onclick: () => { closePop(); openSys('center', { tab: 'get', ship: pl.ship }); } }, icon('store')),
+          S.byDesk.groups ? h('button', { class: 'wb', title: 'Message', onclick: () => { closePop(); openApp('groups', { url: '/apps/groups/dm/' + pl.ship }); } }, icon('msg')) : null);
+      }) : h('div', { class: 'empty' }, 'No pals yet')),
+      S.byDesk.pals ? h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } }, h('button', { class: 'btn', onclick: () => { closePop(); openApp('pals'); } }, icon('users'), 'Open Pals')) : null);
+  };
+  const el = h('div', { class: 'pop', id: 'pals', style: { width: '300px' } });
+  draw(); popUnder(btn, el);
+  const off = on('pals', () => { if (popEl === el) draw(); else off(); });
+}
 async function markRead() {
-  try { await post('/hark/seen'); S.hark = { yarns: [], n: 0 }; emit('hark'); closePop(); setTimeout(loadHark, 1500); }
+  try { await post('/hark/seen'); S.hark = { yarns: [], n: 0 }; emit('hark'); setTimeout(loadHark, 1500); }
   catch { toast('Could not reach %hark', 'bad'); }
 }
 function ccPanel(btn) {
   const p = S.L.prefs;
-  const tile = (ic, label, key) => h('div', { class: 'cct' + (p[key] ? ' on' : ''), onclick: () => { p[key] = !p[key]; applyPrefs(); saveLayout(); ccPanel(btn); } }, icon(ic), h('span', null, label));
+  const tile = (ic, label, key) => h('div', { class: 'cct' + (p[key] ? ' on' : ''), onclick: () => { p[key] = !p[key]; applyPrefs(); saveLayout(); renderTray(); if (key === 'net') { emit('crypto'); emit('weather'); needData(); } ccPanel(btn); } }, icon(ic), h('span', null, label));
   const el = h('div', { class: 'pop', id: 'cc' },
     tile('grid', 'Widgets', 'widgets'),
     tile('refresh', 'Seconds', 'seconds'),
@@ -749,6 +1028,8 @@ function ccPanel(btn) {
       h('input', { type: 'color', value: p.accent, title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: () => saveLayout() })),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Wall'),
       h('div', { class: 'seg grow' }, WALLS.map(wl => h('button', { class: p.wall === wl ? 'on' : '', onclick: () => { p.wall = wl; applyPrefs(); saveLayout(); ccPanel(btn); } }, wl)))),
+    tile('moon', 'Do not disturb', 'dnd'),
+    tile('bolt', 'Outside data', 'net'),
     h('div', { class: 'cct', onclick: () => { closePop(); widgetMenu(innerWidth / 2 - 100, 80); } }, icon('plus'), 'Add widget'),
     h('div', { class: 'cct', onclick: () => { closePop(); openSys('settings'); } }, icon('gear'), 'Settings'));
   popUnder(btn, el);
@@ -820,8 +1101,12 @@ let LAUNCH = null;
 function launchItems() {
   const sys = Object.keys(SYS).map(k => appInfo('sys:' + k));
   const apps = S.desks.filter(launchable).map(d => appInfo(d.desk));
+  // hidden apps stay findable by search
   const off = S.desks.filter(d => d.docket && d.zest !== 'live').map(d => appInfo(d.desk));
   return { sys, apps, off };
+}
+function toggleList(key, v) {
+  const p = S.L.prefs; p[key] = p[key].includes(v) ? p[key].filter(x => x !== v) : [...p[key], v]; saveLayout();
 }
 function openLauncher() {
   if (LAUNCH) return closeLauncher();
@@ -836,13 +1121,15 @@ function openLauncher() {
   const draw = () => {
     const q = inp.value.trim().toLowerCase();
     const { sys, apps, off } = launchItems();
-    const match = a => !q || a.title.toLowerCase().includes(q) || (a.desk || a.sys).includes(q);
+    const hid = a => a.desk && S.L.prefs.hidden.includes(a.desk);
+    const match = a => q ? a.title.toLowerCase().includes(q) || (a.desk || a.sys).includes(q) : !hid(a);
     const tile = a => {
       const t = h('button', {
         class: 'lt' + (a.d && !a.live ? ' off' : ''), title: a.title,
         onclick: () => openApp(a.key),
         oncontextmenu: e => { e.preventDefault(); tileMenu(a, e.clientX, e.clientY); },
-      }, appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title), a.desk ? h('span', { class: 'd' }, '%' + a.desk) : null);
+      }, appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title), a.desk ? h('span', { class: 'd' }, '%' + a.desk) : null,
+        UNREAD[a.key] ? h('span', { class: 'nb' }, UNREAD[a.key]) : a.desk && isUpdated(a.desk) ? h('span', { class: 'ud', title: 'Updated' }) : null);
       LAUNCH.flat.push({ el: t, go: () => openApp(a.key) });
       return t;
     };
@@ -864,6 +1151,8 @@ function openLauncher() {
     if (O.length) body.append(h('div', { class: 'lsec lbl' }, 'Suspended'), h('div', { class: 'lgrid' }, O.map(a => {
       const t = tile(a); t.onclick = () => inspect(a.desk); return t;
     })));
+    const nh = S.L.prefs.hidden.filter(k => S.byDesk[k]).length;
+    if (!q && nh) body.append(h('div', { class: 'faint mono', style: { padding: '10px 4px 0', fontSize: '10px' } }, `${nh} hidden · search to find them`));
     if (!body.children.length) body.append(h('div', { class: 'empty' }, 'No matches'));
     LAUNCH.sel = clamp(LAUNCH.sel, 0, LAUNCH.flat.length - 1);
     LAUNCH.flat.forEach((f, i) => f.el.classList.toggle('sel', i === LAUNCH.sel && !!q));
@@ -871,6 +1160,7 @@ function openLauncher() {
   LAUNCH.draw = draw;
   inp.addEventListener('input', () => { LAUNCH.sel = 0; draw(); });
   inp.addEventListener('keydown', e => {
+    if (!LAUNCH) return; // Escape already closed it
     const f = LAUNCH.flat; if (!f.length) return;
     const cols = Math.max(1, Math.floor(body.clientWidth / 100));
     const mv = d => { e.preventDefault(); LAUNCH.sel = clamp(LAUNCH.sel + d, 0, f.length - 1); f.forEach((x, i) => x.el.classList.toggle('sel', i === LAUNCH.sel)); f[LAUNCH.sel].el.scrollIntoView({ block: 'nearest' }); };
@@ -894,6 +1184,9 @@ function tileMenu(a, x, y) {
     a.desk ? { label: 'Open in new tab', icon: 'pop', on: () => window.open(a.href, '_blank', 'noopener') } : null,
     a.desk ? { label: 'Inspect', icon: 'info', on: () => { closeLauncher(); inspect(a.desk); } } : null,
     { label: isPinned(a.key) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => { togglePin(a.key); LAUNCH && LAUNCH.draw(); } },
+    a.desk && isUpdated(a.desk) ? { label: 'What changed', icon: 'bolt', on: () => { closeLauncher(); markSeen(a.desk); whatChanged(a.desk); } } : null,
+    a.desk ? { label: S.L.prefs.hidden.includes(a.desk) ? 'Show in launcher' : 'Hide from launcher', icon: 'eyeoff', on: () => { toggleList('hidden', a.desk); LAUNCH && LAUNCH.draw(); } } : null,
+    { label: (S.L.prefs.autostart.includes(a.key) ? '✓ ' : '') + 'Open at login', icon: 'power', on: () => toggleList('autostart', a.key) },
   ]);
 }
 function globalKeys(e) {
@@ -948,13 +1241,15 @@ const WIDGETS = {
     title: 'Notifications', w: 250, on: ['hark', 'desks'],
     render(b) {
       const ys = S.hark.yarns.slice(0, 6);
-      add(b, ys.length ? h('div', { class: 'wlist' }, ys.map(yarnRow)) : h('div', { class: 'empty', style: { padding: '12px' } }, 'Nothing new'));
+      add(b, ys.length ? h('div', { class: 'wlist' }, ys.map(y => yarnRow(y))) : h('div', { class: 'empty', style: { padding: '12px' } }, 'Nothing new'));
     },
     menu: () => [{ label: 'Mark all read', on: markRead }],
   },
   crypto: {
     title: 'Markets', w: 250, on: ['crypto'],
+    net: true,
     render(b) {
+      if (!S.L.prefs.net) return add(b, netAsk());
       const c = S.crypto;
       if (!c) return add(b, h('div', { class: 'empty', style: { padding: '12px' } }, 'Loading'));
       add(b, c.map(x => h('div', { class: 'px' },
@@ -966,8 +1261,11 @@ const WIDGETS = {
   },
   weather: {
     title: 'Weather', w: 250, on: ['weather'],
+    net: true,
     render(b) {
+      if (!S.L.prefs.net) return add(b, netAsk());
       const wx = S.weather, loc = S.L.weather;
+      if (!loc) return add(b, h('div', { class: 'empty', style: { padding: '12px' } }, h('button', { class: 'btn', onclick: () => openSys('settings', { sec: 'weather' }) }, 'Set a location')));
       if (!wx || !wx.current) return add(b, h('div', { class: 'empty', style: { padding: '12px' } }, wx === false ? 'Unavailable' : 'Loading'));
       const u = S.L.prefs.units === 'c' ? '°C' : '°F', cu = wx.current, dl = wx.daily;
       add(b,
@@ -1005,6 +1303,8 @@ function widgetEl(wd, mobile) {
   draw();
   el._off = (T.on || []).map(ev => on(ev, draw));
   if (!mobile) {
+    const sp = dev().wpos[wd.id]; if (sp) { wd.x = sp.x; wd.y = sp.y; }
+    { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - T.w)); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); }
     el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('.wb')) return;
@@ -1016,7 +1316,7 @@ function widgetEl(wd, mobile) {
         wd.x = clamp(Math.round((ev.clientX - sx) / 8) * 8, 0, W - 80); wd.y = clamp(Math.round((ev.clientY - sy) / 8) * 8, 0, H - 30);
         el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
       };
-      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); saveLayout(); };
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); dev().wpos[wd.id] = { x: wd.x, y: wd.y }; saveLayout(); };
       addEventListener('pointermove', mv); addEventListener('pointerup', up);
     });
   }
@@ -1036,17 +1336,24 @@ function addWidget(type) {
 }
 function removeWidget(wd) {
   S.L.widgets = S.L.widgets.filter(x => x !== wd);
+  for (const d of Object.values(S.L.devices || {})) if (d.wpos) delete d.wpos[wd.id];
   if (wd.type === 'notes') delete S.L.notes[wd.id];
   renderWidgets(); saveLayout();
 }
 function widgetMenu(x, y) {
-  menu(x, y, [{ head: 'Add widget' }, ...Object.entries(WIDGETS).map(([k, T]) => ({ label: T.title, icon: 'plus', on: () => addWidget(k) }))]);
+  menu(x, y, [{ head: 'Add widget' }, ...Object.entries(WIDGETS).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), icon: 'plus', on: () => addWidget(k) }))]);
+}
+/* shown by widgets that need the outside internet until it's allowed */
+function netAsk() {
+  return h('div', { class: 'empty', style: { padding: '10px', lineHeight: 1.5 } },
+    h('div', { style: { marginBottom: '8px' } }, 'Needs data from outside your ship'),
+    h('button', { class: 'btn', onclick: () => { S.L.prefs.net = true; saveLayout(); emit('crypto'); emit('weather'); needData(); renderTray(); } }, 'Allow'));
 }
 /* external data, fetched only while some widget shows it */
 const hasW = t => S.L.widgets.some(w => w.type === t);
 let lastCrypto = 0, lastWx = 0;
 async function loadCrypto(force) {
-  if (!hasW('crypto') || (!force && Date.now() - lastCrypto < 110e3)) return;
+  if (!S.L.prefs.net || !hasW('crypto') || (!force && Date.now() - lastCrypto < 110e3)) return;
   lastCrypto = Date.now();
   try {
     const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,ethereum&sparkline=true&price_change_percentage=24h');
@@ -1054,7 +1361,7 @@ async function loadCrypto(force) {
   } catch { }
 }
 async function loadWeather(force) {
-  if (!hasW('weather') || (!force && Date.now() - lastWx < 15 * 60e3)) return;
+  if (!S.L.prefs.net || !S.L.weather || !hasW('weather') || (!force && Date.now() - lastWx < 15 * 60e3)) return;
   lastWx = Date.now();
   const L = S.L.weather, f = S.L.prefs.units !== 'c';
   try {
@@ -1115,7 +1422,7 @@ function deskActions(d, { compact } = {}) {
 
 /* ---- explorer: hawk-style app/desk inspector ---- */
 VIEWS.explorer = (root, w) => {
-  const st = { desk: (w.opts && w.opts.desk) || 'vantage', tab: (w.opts && w.opts.tab) || 'overview', q: '', file: null, rev: null, diffRev: null };
+  const st = { desk: (w.opts && w.opts.desk) || 'vantage', tab: (w.opts && w.opts.tab) || 'overview', q: '', file: null, rev: null, diffRev: (w.opts && w.opts.diffRev) || null };
   const cache = {};
   const q = h('input', { class: 'inp', placeholder: 'Filter desks', oninput: () => { st.q = q.value.toLowerCase(); drawList(); } });
   const list = h('div', { class: 'slist' });
@@ -1261,6 +1568,7 @@ VIEWS.explorer = (root, w) => {
       let hist;
       try { hist = await get('h:' + d.desk, '/history/' + d.desk); } catch { return add(b, h('div', { class: 'empty' }, 'Could not read history')); }
       if (my !== drawId) return;
+      if (st.diffRev === 'latest') st.diffRev = hist.rev;
       const split = h('div', { class: 'split', style: { height: '100%' } });
       const left = h('div', { class: 'scroll', style: { flex: '0 0 360px', borderRight: '1px solid var(--line)' } });
       const right = h('div', { class: 'scroll' });
@@ -1286,7 +1594,7 @@ VIEWS.explorer = (root, w) => {
       drawRevs(); drawDiff();
     },
   };
-  w.onOpts = o => { if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; drawList(); drawMain(); };
+  w.onOpts = o => { if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; if (o.diffRev) st.diffRev = o.diffRev; drawList(); drawMain(); };
   const off = on('desks', () => { drawList(); delete cache['d:' + st.desk]; });
   drawList(); drawMain();
   return () => off();
@@ -1514,18 +1822,55 @@ VIEWS.settings = (root, w) => {
       h('div', { class: 'row', style: { marginTop: '6px' } }, tzSel, tzLbl, h('button', { class: 'btn', onclick: () => { const z = tzSel.value; L.clocks.push({ tz: z, label: tzLbl.value.trim() || z.split('/').pop().replace(/_/g, ' ') }); commit(); renderTray(); } }, icon('plus'), 'Add')),
 
       h('div', { class: 'lbl sec', id: 'set-weather' }, 'Weather location'),
-      kvf('Current', h('span', { class: 'mono' }, `${L.weather.name}  ${(+L.weather.lat).toFixed(2)}, ${(+L.weather.lon).toFixed(2)}`)),
-      h('div', { class: 'row', style: { marginTop: '6px' } }, wxIn, h('button', { class: 'btn', onclick: findCity }, icon('search'), 'Find')),
+      kvf('Current', L.weather ? h('span', { class: 'row' }, h('span', { class: 'mono grow' }, `${L.weather.name}  ${(+L.weather.lat).toFixed(2)}, ${(+L.weather.lon).toFixed(2)}`),
+        h('button', { class: 'btn', onclick: () => { L.weather = null; S.weather = null; saveLayout(); emit('weather'); draw(); } }, 'Forget')) : h('span', { class: 'dim' }, 'Not set')),
+      p.net ? h('div', { class: 'row', style: { marginTop: '6px' } }, wxIn, h('button', { class: 'btn', onclick: findCity }, icon('search'), 'Find'))
+        : h('div', { class: 'dim', style: { marginTop: '6px' } }, 'Allow outside data (below) to look up a city.'),
       wxRes,
 
+      h('div', { class: 'lbl sec', id: 'set-privacy' }, 'Privacy'),
+      kvf('Outside data', h('span', { class: 'row', style: { gap: '16px' } }, toggle('net', 'Allow widgets to fetch from the internet'))),
+      h('div', { class: 'faint', style: { fontSize: '11px', margin: '2px 0 0 130px' } }, 'Off: Vantage only talks to your ship. On: weather (open-meteo) and markets (coingecko) load from your browser. Fonts are bundled.'),
+
+      h('div', { class: 'lbl sec', id: 'set-notifs' }, 'Notifications'),
+      kvf('Banners', h('span', { class: 'row', style: { gap: '16px' } }, toggle('dnd', 'Do not disturb'))),
+      'Notification' in window ? kvf('System', h('span', { class: 'row', style: { gap: '10px' } },
+        h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', {
+          type: 'checkbox', checked: p.sysnote && Notification.permission === 'granted', onchange: async e => {
+            if (e.target.checked && Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') { toast('Blocked by the browser', 'bad'); e.target.checked = false; return; }
+            p.sysnote = e.target.checked; commit();
+          }
+        }), 'Show system notifications when Vantage is in the background'))) : null,
+      kvf('Muted', p.muted.length ? h('span', { class: 'row', style: { flexWrap: 'wrap' } }, p.muted.map(d => h('button', { class: 'btn', title: 'Unmute', onclick: () => { p.muted = p.muted.filter(x => x !== d); commit(); renderTray(); } }, (appInfo(d) || {}).title || d || 'System', icon('x'))))
+        : h('span', { class: 'dim' }, 'None · mute an app from the bell')),
+      kvf('Live', h('span', { class: 'row' }, h('span', { class: 'dot ' + (CH.live ? 'ok' : 'warn') }), h('span', { class: 'dim' }, CH.live ? 'Connected: notifications and app changes arrive as they happen' : 'Polling every 20s'))),
+
+      h('div', { class: 'lbl sec', id: 'set-launcher' }, 'Launcher'),
+      kvf('Hidden', p.hidden.length ? h('span', { class: 'row', style: { flexWrap: 'wrap' } }, p.hidden.map(d => h('button', { class: 'btn', title: 'Show again', onclick: () => { p.hidden = p.hidden.filter(x => x !== d); commit(); } }, appIcon(d, 'sm'), (appInfo(d) || {}).title || d, icon('x'))))
+        : h('span', { class: 'dim' }, 'None · right-click a launcher tile to hide it')),
+      kvf('Open at login', h('span', { class: 'row', style: { flexWrap: 'wrap' } },
+        p.autostart.map(k => h('button', { class: 'btn', title: 'Remove', onclick: () => { p.autostart = p.autostart.filter(x => x !== k); commit(); } }, appIcon(k, 'sm'), (appInfo(k) || {}).title || k, icon('x'))),
+        (() => {
+          const sel = h('select', { class: 'inp', onchange: e => { if (e.target.value) { p.autostart = [...p.autostart, e.target.value]; commit(); } } },
+            h('option', { value: '' }, '+ add'), [...Object.keys(SYS).map(k => appInfo('sys:' + k)), ...S.desks.filter(launchable).map(d => appInfo(d.desk))].filter(a => !p.autostart.includes(a.key)).map(a => h('option', { value: a.key }, a.title)));
+          return sel;
+        })())),
+      kvf('Install', h('span', { class: 'row' }, h('button', { class: 'btn', onclick: installApp }, icon('pop'), 'Install Vantage as an app'), h('span', { class: 'dim' }, matchMedia('(display-mode: standalone)').matches ? 'Running installed' : 'Own window, no browser tabs'))),
+
       h('div', { class: 'lbl sec' }, 'Widgets'),
-      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, Object.entries(WIDGETS).map(([k, T]) => h('button', { class: 'btn', onclick: () => addWidget(k) }, icon('plus'), T.title + (hasW(k) && k !== 'notes' ? ' ✓' : '')))),
-      h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn', onclick: () => { L.widgets = defWidgets(); commit(); } }, 'Reset widget layout')),
+      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, Object.entries(WIDGETS).map(([k, T]) => h('button', { class: 'btn', onclick: () => addWidget(k) }, icon('plus'), T.title + (T.net ? ' (internet)' : '') + (hasW(k) && k !== 'notes' ? ' ✓' : '')))),
+      h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn', onclick: () => { L.widgets = defWidgets(); for (const d of Object.values(L.devices || {})) d.wpos = {}; commit(); } }, 'Reset widget layout'), h('button', { class: 'btn', onclick: () => { L.welcomed = false; welcome(); } }, 'Show welcome')),
 
       h('div', { class: 'lbl sec' }, 'Taskbar'),
       L.pinned.map((k, i) => { const a = appInfo(k); return h('div', { class: 'f' }, h('span', null, appIcon(k, 'sm')), h('span', { class: 'row' }, h('span', { class: 'grow' }, a ? a.title : k + ' (missing)'),
         h('button', { class: 'btn ib', disabled: i === 0, onclick: () => { L.pinned.splice(i - 1, 0, L.pinned.splice(i, 1)[0]); commit(); } }, '↑'),
         h('button', { class: 'btn ib', onclick: () => { L.pinned.splice(i, 1); commit(); } }, icon('x')))); }),
+
+      h('div', { class: 'lbl sec', id: 'set-screens' }, 'Screens'),
+      h('div', { class: 'faint', style: { fontSize: '11px', marginBottom: '6px' } }, 'Each screen size keeps its own open windows, window sizes and widget spots. Everything else is shared.'),
+      Object.entries(L.devices || {}).map(([k, d]) => h('div', { class: 'f' }, h('span', { class: 'mono' }, k.replace('x', ' × ')), h('span', { class: 'row' },
+        h('span', { class: 'dim grow' }, `${(d.windows || []).length} windows · ${Object.keys(d.geo || {}).length} app sizes` + (k === DEVKEY ? ' · this screen' : '')),
+        k !== DEVKEY ? h('button', { class: 'btn', onclick: () => { delete L.devices[k]; commit(); } }, 'Forget') : null))),
 
       h('div', { class: 'lbl sec' }, 'Layout'),
       h('div', { class: 'row' },
@@ -1534,7 +1879,10 @@ VIEWS.settings = (root, w) => {
         h('button', { class: 'btn danger', onclick: async () => { if (!await confirmAct('Reset the whole desktop (windows, widgets, pins, clocks, notes)?')) return; S.L = defLayout(); S.L.widgets = defWidgets(); [...WM.wins.values()].forEach(closeWin); commit(); } }, 'Reset everything')),
       h('div', { class: 'faint mono', style: { marginTop: '18px' } }, 'vantage · layout saved on your ship · ' + (JSON.stringify(S.L).length / 1024).toFixed(1) + ' kB')));
     const sec = w.opts && w.opts.sec;
-    if (sec) { const el = $('#set-' + sec, pane); if (el) el.scrollIntoView(); }
+    if (sec) { // scroll only the pane: scrollIntoView would also scroll the desktop behind it
+      const el = $('#set-' + sec, pane), sc = el && el.closest('.scroll');
+      if (sc) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 6;
+    }
   };
   w.onOpts = o => { w.opts = o; draw(); };
   draw();
@@ -1676,6 +2024,29 @@ function shell() {
       h('button', { id: 'showdesk', title: 'Show desktop', onclick: showDesktop })),
     h('div', { id: 'toasts' }));
 }
+/* first visit: a short tour */
+function welcome() {
+  const done = () => { S.L.welcomed = true; saveLayout(); scrim.remove(); card.remove(); };
+  const k = (keys, what) => h('div', { class: 'wk' }, h('span', { class: 'kbd' }, keys), h('span', null, what));
+  const scrim = h('div', { id: 'scrim', onclick: done });
+  const card = h('div', { id: 'welcome' },
+    h('div', { class: 'wt' }, h('img', { src: BASE + '/icon.svg', width: 34, height: 34 }), h('div', null, h('div', { class: 'head' }, 'Welcome to Vantage'), h('div', { class: 'dim' }, 'A desktop for your ship'))),
+    h('div', { class: 'wks' },
+      k('Ctrl K', 'Launcher: apps, system tools, or type ~ship to browse its apps'),
+      k('Drag', 'a window to an edge or corner to snap it; to the top to maximize'),
+      k('Right-click', 'taskbar, launcher tiles and the desktop for more'),
+      k('Alt+Shift', '+ arrows snap the focused window · +M minimize · +W close'),
+      k('Pin', 'apps to the taskbar; drag pins to reorder'),
+      k('Bell', 'notifications by app; mute noisy ones or turn on do not disturb'),
+      k('···', 'on an app: inspect its files, history, agents and access')),
+    h('div', { class: 'dim', style: { fontSize: '11px', margin: '10px 0 14px' } },
+      'Vantage talks only to your ship. Weather and market widgets need outside data and stay off until you allow it. Windows remember their size per app and per screen.'),
+    h('div', { class: 'row' },
+      S.installPrompt ? h('button', { class: 'btn', onclick: installApp }, icon('pop'), 'Install as app') : null,
+      h('span', { class: 'grow' }),
+      h('button', { class: 'btn pri', onclick: done }, 'Get started')));
+  $('#work').append(scrim, card);
+}
 async function boot() {
   shell();
   document.body.classList.toggle('framed', FRAMED);
@@ -1695,21 +2066,40 @@ async function boot() {
   if (S.vitals) $('#wallmark').textContent = 'VANTAGE · ' + S.vitals.ship.toUpperCase() + ' · ' + S.vitals.kernel.join(' ').toUpperCase();
   // restore windows
   let fw = null;
-  for (const s of S.L.windows || []) {
+  for (const s of dev().windows) {
     if (s.kind === 'app' && !(S.byDesk[s.desk] && S.byDesk[s.desk].zest === 'live')) continue;
     if (s.kind !== 'app' && !VIEWS[s.kind]) continue;
     const w = openWin({ ...s, restoring: true });
     if (s.focus) fw = w;
   }
+  // apps set to open at login (once per browser session)
+  if (!sessionStorage.getItem('vantage-autostarted')) {
+    sessionStorage.setItem('vantage-autostarted', '1');
+    for (const k of S.L.prefs.autostart) {
+      const open = [...WM.wins.values()].some(w => appKey(w) === k);
+      if (!open && (k.startsWith('sys:') ? SYS[k.slice(4)] : S.byDesk[k] && S.byDesk[k].zest === 'live')) fw = openApp(k) || fw;
+    }
+  }
   focusWin(fw || topWin());
   applyMode();
-  loadHark(); loadAllies();
+  if (!S.L.welcomed) welcome();
+  loadHark(); loadAllies(); loadPals();
+  // live: %hark and %docket push changes; polling below is the fallback
+  CH.watch('hark', '/ui', onHark);
+  CH.watch('docket', '/charges', debounce(loadDesks, 600));
+  CH.start();
+  on('live', renderTray);
+  on('pals', renderTray);
+  on('hark', renderTasks);
   on('desks', () => { renderTasks(); renderAppName(); if (LAUNCH) LAUNCH.draw(); if (document.body.classList.contains('mobile')) renderMobile(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
   on('hark', renderTray); on('vitals', renderTray);
   setInterval(tickClocks, 1000);
   setInterval(loadVitals, 10000);
-  setInterval(loadDesks, 20000);
-  setInterval(loadHark, 20000);
+  setInterval(() => { if (!CH.live) loadDesks(); }, 20000);
+  setInterval(() => { if (CH.live) loadDesks(); }, 90000);
+  setInterval(() => { if (!CH.live) loadHark(); }, 20000);
+  setInterval(() => { if (CH.live) loadHark(); }, 120000);
+  setInterval(() => { if (!document.hidden && PALS.ok) checkPals(); }, 5 * 60e3);
   setInterval(syncLayout, 15000);
   setInterval(needData, 60000);
   addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) { w.loose = false; place(w); } applyMode(); }, 80));

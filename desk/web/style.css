@@ -1,3 +1,6 @@
+/* bundled fonts (SIL OFL, see fonts/OFL.txt): nothing loads from outside the ship */
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url(/apps/vantage/fonts/jetbrains.woff2) format("woff2"); }
+@font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(/apps/vantage/fonts/sharetech.woff2) format("woff2"); }
 /* vantage — dark, dense, ops-center desktop */
 :root {
   /* everything below derives from --acc / --acc-rgb, which applyTheme() sets
@@ -446,3 +449,38 @@ table.t tr.on td { background: rgba(var(--acc-rgb), .1); }
 .yarn { border-bottom-color: var(--line); }
 #cc .seg { flex-wrap: wrap; }
 #cc .seg button { flex: 1 0 30%; padding: 3px 2px; font-size: 10px; }
+
+/* ---- notifications, badges, pals, welcome ---- */
+.toast.rich { display: flex; align-items: center; gap: 9px; min-width: 280px; cursor: pointer; animation: tin .18s ease-out; }
+.toast.rich:hover { border-color: var(--acc); }
+.toast.rich .tb { font-size: 12px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.toast.rich .tb .ship { font-family: var(--mono); font-size: 11px; color: var(--acc); }
+.toast.rich .go { font: 10px var(--head); letter-spacing: .12em; text-transform: uppercase; color: var(--acc); white-space: nowrap; }
+.toast.rich .x { border: 0; background: none; color: var(--dim); padding: 2px; display: flex; }
+.toast.rich .x:hover { color: var(--text); }
+.toast.out { opacity: 0; transform: translateX(16px); transition: .2s; }
+@keyframes tin { from { opacity: 0; transform: translateX(20px); } }
+.task .nb, .lt .nb { position: absolute; top: 2px; left: 20px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--acc); color: #000; font: 600 9px/14px var(--mono); text-align: center; box-shadow: 0 0 8px rgba(var(--acc-rgb), .5); }
+.task .ud, .lt .ud { position: absolute; top: 4px; left: 24px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.lt { position: relative; }
+.lt .nb { left: auto; right: calc(50% - 26px); top: 6px; }
+.lt .ud { left: auto; right: calc(50% - 22px); top: 8px; }
+#notif { width: 360px; }
+#notif .plist { max-height: min(62vh, 560px); }
+.ng { border-bottom: 1px solid var(--line); }
+.ng.muted { opacity: .5; }
+.ngh { display: flex; align-items: center; gap: 7px; padding: 6px 8px 4px; font-size: 11px; color: var(--text2); }
+.ngh .wb, .yarn .wb { border: 0; background: none; color: var(--dim); padding: 2px; display: flex; }
+.ngh .wb:hover, .yarn .wb:hover { color: var(--acc); }
+.ng .yarn { padding-left: 14px; }
+.yarn .rd { opacity: 0; }
+.yarn:hover .rd { opacity: 1; }
+.yarn.pal { cursor: default; align-items: center; }
+#pals .plist { max-height: 60vh; }
+#welcome { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9700; width: min(540px, calc(100% - 24px)); background: var(--panel); border: 1px solid var(--line2); border-radius: 6px; padding: 18px 20px; box-shadow: 0 20px 70px #000c, 0 0 0 1px rgba(var(--acc-rgb), .15); }
+#welcome .wt { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+#welcome .wt img { border-radius: 6px; }
+#welcome .head { font: 16px var(--head); letter-spacing: .16em; text-transform: uppercase; color: var(--acc); }
+#welcome .wks { display: grid; gap: 6px; }
+#welcome .wk { display: grid; grid-template-columns: 112px 1fr; gap: 10px; align-items: baseline; font-size: 12px; }
+.kbd { font: 10px var(--mono); color: var(--acc); border: 1px solid var(--line2); border-radius: 3px; padding: 1px 6px; justify-self: start; white-space: nowrap; }
