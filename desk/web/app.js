@@ -306,8 +306,11 @@ const SNAPS = {
 function geom(w) {
   const { W, H } = area();
   if (w.mode !== 'normal' && SNAPS[w.mode]) return SNAPS[w.mode](W, H).map(Math.round);
-  const ww = clamp(w.w, 260, W), hh = clamp(w.h, 120, H);
-  return [clamp(w.x, 60 - ww, W - 60), clamp(w.y, 0, H - 28), ww, hh];
+  const ww = clamp(w.w, Math.min(260, W), W), hh = clamp(w.h, Math.min(120, H), H);
+  // dragged by hand: may hang off an edge. otherwise: shrink and shift to fit
+  // the screen, keeping the size the app asked for (w.w, w.h) for bigger screens
+  if (w.loose) return [clamp(w.x, 60 - ww, W - 60), clamp(w.y, 0, H - 28), ww, hh];
+  return [clamp(w.x, 0, W - ww), clamp(w.y, 0, H - hh), ww, hh];
 }
 function place(w) {
   const [x, y, ww, hh] = geom(w);
@@ -479,13 +482,15 @@ function dragStart(e, w) {
   if (e.button !== 0 || document.body.classList.contains('mobile')) return;
   e.preventDefault();
   const sx = e.clientX, sy = e.clientY;
-  const [gx, gy, gw] = geom(w);
+  const [gx, gy, gw, gh] = geom(w);
+  if (w.mode === 'normal') Object.assign(w, { x: gx, y: gy, w: gw, h: gh });
   let moved = false, zone = null, ox = sx - gx, oy = sy - gy;
   document.body.classList.add('drag-on');
   const mv = ev => {
     if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
     if (!moved) {
       moved = true;
+      w.loose = true;
       if (w.mode !== 'normal') { // tear off a snapped window, keeping the grab point
         const frac = ox / gw; w.mode = 'normal'; ox = Math.round(w.w * frac); oy = 12;
       }
@@ -1707,7 +1712,7 @@ async function boot() {
   setInterval(loadHark, 20000);
   setInterval(syncLayout, 15000);
   setInterval(needData, 60000);
-  addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) place(w); applyMode(); }, 80));
+  addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) { w.loose = false; place(w); } applyMode(); }, 80));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVitals(); loadHark(); loadDesks(); } });
   addEventListener('beforeunload', () => { persistWindows(); try { localStorage.setItem('vantage-layout', JSON.stringify(S.L)); } catch { } });
 }
