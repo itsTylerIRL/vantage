@@ -1,0 +1,631 @@
+::  vantage: a desktop for your ship.
+::
+::  serves the desktop at /apps/vantage and the json it runs on.  the
+::  page itself reads %docket, %hark and %treaty through eyre's scry
+::  endpoint; everything here is what those don't offer: desk details,
+::  clay history and files, ship vitals, the saved desktop layout, and
+::  the actions (kiln, treaty, hark) that need a poke.  every route is
+::  owner only.
+::
+::    GET   /api/layout              saved desktop (json) or null
+::    POST  /api/layout              <- json, up to 256 kB
+::    GET   /api/desks               every desk: docket, kiln, agents
+::    GET   /api/desk/<d>            one desk in full (inspector)
+::    GET   /api/tree/<d>[?rev=n]    its files
+::    GET   /api/file/<d>/<path>     one file as text  [?rev=n]
+::    GET   /api/raw/<d>/<path>      one file's bytes  [?rev=n]
+::    GET   /api/history/<d>         its last 60 revisions
+::    GET   /api/diff/<d>/<rev>      what changed in one revision
+::    GET   /api/vitals              ship, kernel, network, desks
+::    POST  /api/kiln/<act>/<d>      suspend revive uninstall pause resume
+::    POST  /api/install/<ship>/<d>  install a published desk
+::    POST  /api/ally/<ship>         look up what a ship publishes
+::    POST  /api/hark/seen           mark all notifications read
+::
+/-  docket
+/+  default-agent, dbug, server
+|%
++$  versioned-state  $%(state-0)
++$  state-0
+  $:  %0
+      layout=(unit @t)
+      ::  desks whose updates we paused, and where they synced from
+      paused=(map desk [=ship =desk])
+  ==
++$  card  card:agent:gall
+::  path and ship, safe inside =,  enjs:format (which has gates of those names)
++$  fpath  path
+::  mirror of $pike (sur/hood.hoon on %base)
++$  pike
+  $:  sync=(unit [=ship =desk])
+      hash=@uv
+      zest=zest:clay
+      wic=(set weft)
+  ==
+::  mirrors of %hark and %treaty pokes (sur/hark, sur/treaty on %landscape)
++$  seam  $%([%group flag=(pair ship term)] [%desk =desk] [%all ~])
++$  ally-diff  $%([%add =ship] [%del =ship])
+--
+::
+%-  agent:dbug
+=|  state-0
+=*  state  -
+^-  agent:gall
+=<
+|_  =bowl:gall
++*  this  .
+    def   ~(. (default-agent this %|) bowl)
+    hc    ~(. +> bowl)
+::
+++  on-init
+  ^-  (quip card _this)
+  :_  this
+  [%pass /eyre/connect %arvo %e %connect [~ /apps/vantage] dap.bowl]~
+::
+++  on-save  !>(state)
+++  on-load
+  |=  old=vase
+  ^-  (quip card _this)
+  `this(state !<(versioned-state old))
+::
+++  on-poke
+  |=  [=mark =vase]
+  ^-  (quip card _this)
+  ?.  ?=(%handle-http-request mark)  (on-poke:def mark vase)
+  =+  !<([eyre-id=@ta req=inbound-request:eyre] vase)
+  =^  cards  state  (handle:hc eyre-id req)
+  [cards this]
+::
+++  on-watch
+  |=  =path
+  ^-  (quip card _this)
+  ?:  ?=([%http-response @ ~] path)  `this
+  (on-watch:def path)
+::
+++  on-agent
+  |=  [=wire =sign:agent:gall]
+  ^-  (quip card _this)
+  ?.  ?=(%poke-ack -.sign)  (on-agent:def wire sign)
+  ~?  ?=(^ p.sign)  [dap.bowl %poke-failed wire]
+  `this
+::
+++  on-arvo
+  |=  [=wire =sign-arvo]
+  ^-  (quip card _this)
+  ?.  ?=([%eyre %connect ~] wire)  (on-arvo:def wire sign-arvo)
+  `this
+::
+++  on-peek   on-peek:def
+++  on-leave  on-leave:def
+++  on-fail   on-fail:def
+--
+::
+::  helper core
+::
+|_  =bowl:gall
+::  +bp: scry path /our/[desk-or-agent]/now/...
+::
+++  bp
+  |=  [d=@tas p=path]
+  ^-  path
+  [(scot %p our.bowl) d (scot %da now.bowl) p]
+::  +dp: a desk at a revision (or now)
+::
+++  dp
+  |=  [d=desk rev=(unit @ud)]
+  ^-  path
+  ~[(scot %p our.bowl) d ?~(rev (scot %da now.bowl) (scot %ud u.rev))]
+::
+++  running
+  |=  dap=term
+  ^-  ?
+  .^(? %gu (bp dap /$))
+::
+++  respond
+  |=  [type=@t =octs]
+  ^-  simple-payload:http
+  [[200 ~[['content-type' type] ['cache-control' 'no-cache']]] `octs]
+::
+++  file
+  |=  =path
+  ^-  octs
+  (as-octs:mimes:html .^(@t %cx (bp q.byk.bowl path)))
+::
+++  jr  |=(j=json (json-response:gen:server j))
+::
+++  status
+  |=  code=@ud
+  ^-  simple-payload:http
+  [[code ~] ~]
+::
+::  +handle: route one request
+::
+++  handle
+  |=  [eyre-id=@ta req=inbound-request:eyre]
+  ^-  (quip card state-0)
+  =/  give
+    |=  p=simple-payload:http
+    ^-  (list card)
+    (give-simple-payload:app:server eyre-id p)
+  ?.  authenticated.req
+    [(give (login-redirect:gen:server request.req)) state]
+  =/  rl  (parse-request-line:server url.request.req)
+  =/  site=(list @t)
+    ?.  ?=([%apps %vantage *] site.rl)  ~
+    t.t.site.rl
+  =?  site  =(site ~[''])  ~
+  ?+    site  [(give not-found:gen:server) state]
+      ~           [(give (respond 'text/html' (file /web/index/html))) state]
+      [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
+      [%style ~]  [(give (respond 'text/css' (file /web/style/css))) state]
+      [%icon ~]   [(give (respond 'image/svg+xml' (file /web/icon/svg))) state]
+      [%api *]
+    =/  rev=(unit @ud)
+      =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))
+      ?~  a  ~
+      (rush value.i.a dem)
+    (api give req t.site rev ext.rl)
+  ==
+::
+::  +api: json endpoints and actions
+::
+++  api
+  |=  $:  give=$-(simple-payload:http (list card))
+          req=inbound-request:eyre
+          pax=(list @t)
+          rev=(unit @ud)
+          ext=(unit @ta)
+      ==
+  ^-  (quip card state-0)
+  =/  get=?  ?=(%'GET' method.request.req)
+  =/  post=?  ?=(%'POST' method.request.req)
+  =/  nope  [(give (status 400)) state]
+  ?+    pax  [(give not-found:gen:server) state]
+      [%layout ~]
+    ?:  get
+      :_  state
+      (give (respond 'application/json' (as-octs:mimes:html ?~(layout 'null' u.layout))))
+    ?.  post  [(give (status 405)) state]
+    =/  body  body.request.req
+    ?~  body  nope
+    ?.  (lte p.u.body 262.144)  [(give (status 413)) state]
+    ?~  (de:json:html q.u.body)  nope
+    [(give (status 204)) state(layout `q.u.body)]
+  ::
+      [%desks ~]   [(give (jr desks-json)) state]
+      [%vitals ~]  [(give (jr vitals-json)) state]
+  ::
+      [%desk @ ~]
+    =/  d  (slaw %tas i.t.pax)
+    ?~  d  nope
+    [(give (jr (desk-json u.d))) state]
+  ::
+      [%tree @ ~]
+    =/  d  (slaw %tas i.t.pax)
+    ?~  d  nope
+    =/  r  (mule |.((tree-json u.d rev)))
+    ?:  ?=(%| -.r)  [(give not-found:gen:server) state]
+    [(give (jr p.r)) state]
+  ::
+      [%history @ ~]
+    =/  d  (slaw %tas i.t.pax)
+    ?~  d  nope
+    [(give (jr (history-json u.d))) state]
+  ::
+      [%diff @ @ ~]
+    =/  d  (slaw %tas i.t.pax)
+    =/  n  (rush i.t.t.pax dem)
+    ?.  &(?=(^ d) ?=(^ n))  nope
+    =/  r  (mule |.((diff-json u.d u.n)))
+    ?:  ?=(%| -.r)  [(give not-found:gen:server) state]
+    [(give (jr p.r)) state]
+  ::
+      [%file @ ^]
+    =/  d  (slaw %tas i.t.pax)
+    =/  fp  (file-path t.t.pax ext)
+    ?.  &(?=(^ d) ?=(^ fp))  nope
+    =/  r  (mule |.((file-json u.d rev u.fp)))
+    ?:  ?=(%| -.r)  [(give not-found:gen:server) state]
+    [(give (jr p.r)) state]
+  ::
+      [%raw @ ^]
+    =/  d  (slaw %tas i.t.pax)
+    =/  fp  (file-path t.t.pax ext)
+    ?.  &(?=(^ d) ?=(^ fp))  nope
+    =/  r  (mule |.(.^(* %cx (weld (dp u.d rev) u.fp))))
+    ?:  ?=(%| -.r)  [(give not-found:gen:server) state]
+    ?^  p.r  [(give not-found:gen:server) state]
+    :_  state
+    (give (respond (mime-type (rear u.fp)) [(met 3 p.r) p.r]))
+  ::
+      [%kiln @ @ ~]
+    ?.  post  [(give (status 405)) state]
+    =*  act  i.t.pax
+    =/  dd  (slaw %tas i.t.t.pax)
+    ?~  dd  nope
+    =*  d  u.dd
+    ::  never pull the floor out: %base runs the ship, and we run the page
+    ::
+    ?:  &(|(=(%base d) =(q.byk.bowl d)) !?=(?(%pause %resume) act))
+      [(give (status 409)) state]
+    =/  pk  pikes
+    =/  p  (~(get by pk) d)
+    ?~  p  [(give not-found:gen:server) state]
+    =/  hood  |=([m=mark v=vase] `card`[%pass /kiln/[d] %agent [our.bowl %hood] %poke m v])
+    ?+    act  nope
+        %suspend    [[(hood %kiln-suspend !>(`desk`d)) (give (status 204))] state]
+        %revive     [[(hood %kiln-revive !>(`desk`d)) (give (status 204))] state]
+        %uninstall  [[(hood %kiln-uninstall !>(`desk`d)) (give (status 204))] state]
+        %pause
+      ?~  sync.u.p  [(give (status 409)) state]
+      :-  [(hood %kiln-pause !>(`desk`d)) (give (status 204))]
+      state(paused (~(put by paused) d u.sync.u.p))
+    ::
+        %resume
+      =/  src  (~(get by paused) d)
+      ?~  src  [(give (status 409)) state]
+      :-  [(hood %kiln-install !>([`desk`d ship.u.src desk.u.src])) (give (status 204))]
+      state(paused (~(del by paused) d))
+    ==
+  ::
+      [%install @ @ ~]
+    ?.  post  [(give (status 405)) state]
+    =/  who  (slaw %p i.t.pax)
+    =/  dd  (slaw %tas i.t.t.pax)
+    ?.  &(?=(^ who) ?=(^ dd))  nope
+    =*  d  u.dd
+    ::  a desk we uninstalled stays, suspended; kiln won't wake it for an
+    ::  identical remote, so revive it too, as Landscape does
+    ::
+    =/  old  (~(get by pikes) d)
+    =/  wake=(list card)
+      ?.  &(?=(^ old) !?=(%live zest.u.old))  ~
+      :~  [%pass /kiln/revive/[d] %agent [our.bowl %hood] %poke %kiln-revive !>(`desk`d)]
+      ==
+    :_  state(paused (~(del by paused) d))
+    %+  weld
+      ^-  (list card)
+      :~  :*  %pass  /kiln/install/[d]  %agent  [our.bowl %hood]
+              %poke  %kiln-install  !>([`desk`d u.who `desk`d])
+      ==  ==
+    (weld wake (give (status 204)))
+  ::
+      [%ally @ ~]
+    ?.  post  [(give (status 405)) state]
+    =/  who  (slaw %p i.t.pax)
+    ?~  who  nope
+    ?.  (running %treaty)  [(give (status 409)) state]
+    :_  state
+    :-  :*  %pass  /ally/(scot %p u.who)  %agent  [our.bowl %treaty]
+            %poke  %ally-update-0  !>(`ally-diff`[%add u.who])
+        ==
+    (give (status 204))
+  ::
+      [%hark %seen ~]
+    ?.  post  [(give (status 405)) state]
+    ?.  (running %hark)  [(give (status 409)) state]
+    :_  state
+    :-  :*  %pass  /hark/seen  %agent  [our.bowl %hark]
+            %poke  %hark-action  !>([%saw-seam `seam`[%all ~]])
+        ==
+    (give (status 204))
+  ==
+::
+::  +file-path: the clay path for url segments, with the extension
+::  the request line split off as the mark
+::
+++  file-path
+  |=  [seg=(list @t) ext=(unit @ta)]
+  ^-  (unit path)
+  ?:  =(~ seg)  ~
+  ?.  (levy seg |=(s=@t ((sane %ta) s)))  ~
+  =/  p=path  ;;(path seg)
+  ?~  ext  `p
+  ?.  ((sane %ta) u.ext)  ~
+  `(snoc p u.ext)
+::
+++  mime-type
+  |=  m=@ta
+  ^-  @t
+  ?+  m  'application/octet-stream'
+    %png   'image/png'
+    %jpg   'image/jpeg'
+    %jpeg  'image/jpeg'
+    %gif   'image/gif'
+    %webp  'image/webp'
+    %ico   'image/x-icon'
+    %svg   'image/svg+xml'
+    %woff  'font/woff'
+    %woff2  'font/woff2'
+  ==
+::
+++  pikes
+  ^-  (map desk pike)
+  .^((map desk pike) %gx (bp %hood /kiln/pikes/kiln-pikes))
+::
+++  charges
+  ^-  (map desk charge:docket)
+  ?.  (running %docket)  ~
+  =/  u  .^(charge-update:docket %gx (bp %docket /charges/charge-update))
+  ?.(?=(%initial -.u) ~ initial.u)
+::
+::  +bill: the agents a desk's desk.bill starts
+::
+++  bill
+  |=  d=desk
+  ^-  (list dude:gall)
+  =/  p  (dp d ~)
+  =/  r
+    %-  mule  |.
+    ?.  .^(? %cu (weld p /desk/bill))  *(list dude:gall)
+    .^((list dude:gall) %cx (weld p /desk/bill))
+  ?:(?=(%| -.r) ~ p.r)
+::
+++  ver
+  |=  v=version:docket
+  ^-  @t
+  (crip "{(scow %ud major.v)}.{(scow %ud minor.v)}.{(scow %ud patch.v)}")
+::
+++  docket-json
+  |=  [d=desk c=(unit charge:docket)]
+  ^-  json
+  =,  enjs:format
+  ?~  c  ~
+  =*  k  docket.u.c
+  %-  pairs
+  :~  title+s+title.k
+      info+s+info.k
+      color+s+(crip ((x-co:co 6) color.k))
+      image+?~(image.k ~ s+u.image.k)
+      version+s+(ver version.k)
+      website+s+website.k
+      license+s+license.k
+      chad+s+-.chad.u.c
+      :-  %href
+      ?-  -.href.k
+        %glob  s+(crip "/apps/{(trip base.href.k)}/")
+        %site  s+(spat path.href.k)
+      ==
+      :-  %glob
+      ?.  ?=(%glob -.href.k)  ~
+      =*  g  glob-reference.href.k
+      %-  pairs
+      :~  hash+s+(scot %uv hash.g)
+          :-  %location
+          ?-  -.location.g
+            %http  s+url.location.g
+            %ames  s+(scot %p ship.location.g)
+          ==
+      ==
+  ==
+::
+::  +desks-json: everything the launcher and taskbar need, per desk
+::
+++  desks-json
+  ^-  json
+  =,  enjs:format
+  =/  ch  charges
+  :-  %a
+  %+  turn  ~(tap by pikes)
+  |=  [d=desk p=pike]
+  =/  ag  (bill d)
+  %-  pairs
+  :~  desk+s+d
+      zest+s+zest.p
+      hash+s+(scot %uv hash.p)
+      sync+?~(sync.p ~ (pairs ~[ship+s+(scot %p ship.u.sync.p) desk+s+desk.u.sync.p]))
+      paused+b+(~(has by paused) d)
+      blocked+b+?=(^ wic.p)
+      docket+(docket-json d (~(get by ch) d))
+      agents+a+(turn ag |=(a=dude:gall (pairs ~[name+s+a live+b+(running a)])))
+  ==
+::
+::  +desk-json: one desk in full, for the inspector
+::
+++  desk-json
+  |=  d=desk
+  ^-  json
+  =,  enjs:format
+  =/  p  (~(get by pikes) d)
+  ?~  p  (pairs ~[here+b+|])
+  =/  pa  (dp d ~)
+  =/  cas  .^(cass:clay %cw pa)
+  =/  fs   .^((list fpath) %ct pa)
+  =/  ag  (bill d)
+  =/  kel=(list weft)
+    =/  r
+      %-  mule  |.
+      ?.  .^(? %cu (weld pa /sys/kelvin))  *(list weft)
+      ~(tap in (waft-to-wefts:clay .^(waft:clay %cx (weld pa /sys/kelvin))))
+    ?:(?=(%| -.r) ~ p.r)
+  ::  the urls its agents serve
+  ::
+  =/  binds
+    =/  r  (mule |.(.^((list [binding:eyre duct action:eyre]) %e (bp %bindings ~))))
+    ?:  ?=(%| -.r)  ~
+    %+  murn  p.r
+    |=  [b=binding:eyre * a=action:eyre]
+    ?.  ?=(%app -.a)  ~
+    ?~  (find ~[app.a] ag)  ~
+    `(pairs ~[agent+s+app.a path+s+(spat path.b) site+?~(site.b ~ s+u.site.b)])
+  =/  bytes=@ud
+    %+  roll  fs
+    |=  [f=fpath n=@ud]
+    =/  r  (mule |.(.^(* %cx (weld pa f))))
+    ?:  ?=(%| -.r)  n
+    (add n ?@(p.r (met 3 p.r) (met 3 (jam p.r))))
+  %-  pairs
+  :~  here+b+&
+      desk+s+d
+      zest+s+zest.u.p
+      hash+s+(scot %uv hash.u.p)
+      sync+?~(sync.u.p ~ (pairs ~[ship+s+(scot %p ship.u.sync.u.p) desk+s+desk.u.sync.u.p]))
+      :-  %paused
+      =/  src  (~(get by paused) d)
+      ?~(src ~ (pairs ~[ship+s+(scot %p ship.u.src) desk+s+desk.u.src]))
+      rev+(numb ud.cas)
+      updated+?:(=(*@da da.cas) ~ (sect da.cas))
+      files+(numb (lent fs))
+      bytes+(numb bytes)
+      docket+(docket-json d (~(get by charges) d))
+      bindings+a+binds
+      :-  %kelvins
+      :-  %a
+      %+  turn  (sort kel |=([a=weft b=weft] (gth num.a num.b)))
+      |=(w=weft s+(crip "{(trip lal.w)} {(scow %ud num.w)}"))
+      :-  %blocked
+      :-  %a
+      %+  turn  ~(tap in wic.u.p)
+      |=([l=@tas k=@ud] s+(crip "{(trip l)} {(scow %ud k)}"))
+      :-  %agents
+      :-  %a
+      %+  turn  ag
+      |=(a=dude:gall (pairs ~[name+s+a live+b+(running a)]))
+  ==
+::
+++  tree-json
+  |=  [d=desk rev=(unit @ud)]
+  ^-  json
+  =,  enjs:format
+  :-  %a
+  %+  turn  .^((list fpath) %ct (dp d rev))
+  |=(p=fpath s+(spat p))
+::
+::  +file-json: a file as text, when it is text
+::
+++  file-json
+  |=  [d=desk rev=(unit @ud) p=fpath]
+  ^-  json
+  =,  enjs:format
+  =/  n  .^(* %cx (weld (dp d rev) p))
+  =/  m=@ta  (rear p)
+  =/  binary=?
+    ?=(?(%png %jpg %jpeg %gif %webp %ico %woff %woff2 %ttf %otf %glob %jam %mp3 %wav %pdf) m)
+  ?:  binary
+    (pairs ~[path+s+(spat p) binary+b+& bytes+(numb ?@(n (met 3 n) (met 3 (jam n))))])
+  ?@  n
+    =/  big  (gth (met 3 n) 1.048.576)
+    %-  pairs
+    :~  path+s+(spat p)
+        binary+b+|
+        bytes+(numb (met 3 n))
+        text+s+?:(big (end 3^1.048.576 n) n)
+        clipped+b+big
+    ==
+  ::  a structured file (desk.bill, desk.docket-0, ...): print the noun
+  ::
+  =/  pretty=(list @tD)
+    =/  t  (mule |.((noah !>(;;((list @tas) n)))))
+    ?:  ?=(%& -.t)  p.t
+    =/  k  (mule |.((noah !>(;;([@tas @ud] n)))))
+    ?:  ?=(%& -.k)  p.k
+    =/  c  (mule |.((noah !>(;;(docket:docket n)))))
+    ?:  ?=(%& -.c)  p.c
+    (noah [%noun n])
+  (pairs ~[path+s+(spat p) binary+b+| noun+b+& text+s+(crip pretty)])
+::
+::  +history-json: the last 60 revisions, newest first
+::
+++  history-json
+  |=  d=desk
+  ^-  json
+  =,  enjs:format
+  =/  top  ud:.^(cass:clay %cw (dp d ~))
+  =/  low  ?:((gth top 60) (sub top 59) 1)
+  =|  out=(list json)
+  |-
+  ?:  (gth low top)  (pairs ~[desk+s+d rev+(numb top) revs+a+out])
+  =/  r
+    %-  mule  |.
+    =/  pa  (dp d `low)
+    =/  c  .^(cass:clay %cw pa)
+    =/  h  .^(@uv %cz pa)
+    (pairs ~[rev+(numb low) date+(sect da.c) hash+s+(scot %uv h)])
+  $(low +(low), out ?:(?=(%| -.r) out [p.r out]))
+::
+::  +diff-json: files added, removed and changed by one revision
+::
+++  diff-json
+  |=  [d=desk n=@ud]
+  ^-  json
+  =,  enjs:format
+  =/  now-p  (dp d `n)
+  =/  lobes
+    |=  pa=fpath
+    ^-  (map fpath @uv)
+    %-  ~(gas by *(map fpath @uv))
+    %+  murn  .^((list fpath) %ct pa)
+    |=  f=fpath
+    =/  a  .^(arch %cy (weld pa f))
+    ?~  fil.a  ~
+    `[f u.fil.a]
+  =/  new  (lobes now-p)
+  =/  old  ?:((lte n 1) *(map fpath @uv) (lobes (dp d `(dec n))))
+  =/  fmt  |=(l=(list fpath) a+(turn (sort l aor) |=(p=fpath s+(spat p))))
+  %-  pairs
+  :~  rev+(numb n)
+      date+(sect da:.^(cass:clay %cw now-p))
+      added+(fmt (skip ~(tap in ~(key by new)) |=(f=fpath (~(has by old) f))))
+      removed+(fmt (skip ~(tap in ~(key by old)) |=(f=fpath (~(has by new) f))))
+      :-  %changed
+      %-  fmt
+      %+  murn  ~(tap by new)
+      |=  [f=fpath l=@uv]
+      =/  o  (~(get by old) f)
+      ?~  o  ~
+      ?:(=(u.o l) ~ `f)
+  ==
+::
+::  +vitals-json: the ship at a glance
+::
+++  vitals-json
+  ^-  json
+  =,  enjs:format
+  =/  pk  pikes
+  =/  ps  ~(tap by pk)
+  =/  live=(list [desk pike])  (skim ps |=([d=desk p=pike] ?=(%live zest.p)))
+  =/  dudes=(list dude:gall)  (zing (turn live |=([d=desk *] (bill d))))
+  =/  peers=@ud
+    =/  r  (mule |.(.^((map @p ?(%alien %known)) %ax (bp %$ /peers))))
+    ?:(?=(%| -.r) 0 ~(wyt by p.r))
+  =/  life=@ud
+    =/  r  (mule |.(.^(@ud %j (bp %life /(scot %p our.bowl)))))
+    ?:(?=(%| -.r) 0 p.r)
+  =/  rift=@ud
+    =/  r  (mule |.(.^(@ud %j (bp %rift /(scot %p our.bowl)))))
+    ?:(?=(%| -.r) 0 p.r)
+  =/  sponsor=@p
+    =/  r  (mule |.(.^(@p %j (bp %sein /(scot %p our.bowl)))))
+    ?:(?=(%| -.r) our.bowl p.r)
+  =/  binds=@ud
+    =/  r  (mule |.(.^((list [binding:eyre duct action:eyre]) %e (bp %bindings ~))))
+    ?:(?=(%| -.r) 0 (lent p.r))
+  =/  kel=(list weft)
+    =/  r  (mule |.(~(tap in (waft-to-wefts:clay .^(waft:clay %cx (bp %base /sys/kelvin))))))
+    ?:(?=(%| -.r) ~ p.r)
+  =/  base-rev=@ud  ud:.^(cass:clay %cw (bp %base ~))
+  %-  pairs
+  :~  ship+s+(scot %p our.bowl)
+      class+s+(clan:title our.bowl)
+      sponsor+s+(scot %p sponsor)
+      chain+a+(turn (saxo:title our.bowl now.bowl our.bowl) |=(k=@p s+(scot %p k)))
+      life+(numb life)
+      rift+(numb rift)
+      now+(sect now.bowl)
+      peers+(numb peers)
+      bindings+(numb binds)
+      :-  %kernel
+      a+(turn kel |=(w=weft s+(crip "{(trip lal.w)} {(scow %ud num.w)}")))
+      ['baseHash' s+(scot %uv hash:(~(gut by pk) %base *pike))]
+      ['baseRev' (numb base-rev)]
+      :-  'baseSync'
+      =/  bs  sync:(~(gut by pk) %base *pike)
+      ?~(bs ~ s+(crip "{(scow %p ship.u.bs)}/{(trip desk.u.bs)}"))
+      desks+(numb (lent ps))
+      ['desksLive' (numb (lent live))]
+      ['desksBlocked' (numb (lent (skim ps |=([d=desk p=pike] ?=(^ wic.p)))))]
+      ['desksSyncing' (numb (lent (skim live |=([d=desk p=pike] ?=(^ sync.p)))))]
+      agents+(numb (lent dudes))
+      ['agentsLive' (numb (lent (skim dudes |=(a=dude:gall (running a)))))]
+  ==
+--
