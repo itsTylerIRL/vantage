@@ -160,7 +160,7 @@ const WALLS = ['isoline', 'none'];
 const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
-    v: 1, pinned: ['sys:explorer', 'sys:center', 'webterm', 'groups', 'sys:monitor'],
+    v: 1, pinned: ['sys:messages', 'sys:explorer', 'sys:center', 'webterm', 'sys:monitor'],
     windows: [], widgets: [],
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
@@ -338,6 +338,7 @@ function unreadBy() {
 const yarnPlain = y => (y.con || []).map(c => typeof c === 'string' ? c : c.ship || c.emph || '').join('');
 function notify(y) {
   const desk = yarnDesk(y), p = S.L.prefs;
+  if (desk === 'groups' && typeof lastHarkGroups !== 'undefined') lastHarkGroups = Date.now();
   if (p.dnd || isMuted(desk)) return;
   richToast(S.byDesk[desk] ? desk : 'sys:monitor', yarnText(y), () => openYarn(y), null, 7000);
   if (p.sysnote && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
@@ -373,7 +374,7 @@ const CH = (() => {
     if (!ship()) { timer = setTimeout(open, 2000); return; }
     uid = Date.now() + '-' + rid(); acked = 0;
     try {
-      const r = await put(subs.map(subAct));
+      const r = await put(subs.filter(s => !s.dead).map(subAct));
       if (!r.ok) throw 0;
       es = new EventSource('/~/channel/' + uid, { withCredentials: true });
       es.onopen = () => { live = true; retry = 0; emit('live'); };
@@ -386,7 +387,8 @@ const CH = (() => {
     if (n - acked >= 20) { acked = n; put([{ id: ++id, action: 'ack', 'event-id': n }]).catch(() => { }); }
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.response === 'diff' && byId[m.id]) byId[m.id].on(m.json);
-    else if (m.response === 'quit' && byId[m.id]) { const s = byId[m.id]; delete byId[m.id]; put([subAct(s)]).catch(fail); }
+    else if (m.response === 'subscribe' && m.err && byId[m.id]) { console.warn('watch refused', byId[m.id].app, byId[m.id].path); byId[m.id].dead = true; delete byId[m.id]; }
+    else if (m.response === 'quit' && byId[m.id]) { const s = byId[m.id]; delete byId[m.id]; if (!s.dead) put([subAct(s)]).catch(fail); }
     else if (m.response === 'poke' && pokes[m.id]) { const pk = pokes[m.id]; delete pokes[m.id]; m.err ? pk.no(new Error('nack')) : pk.ok(); }
   }
   function fail() {
@@ -774,6 +776,7 @@ let dragKey = null, UNREAD = {};
 function renderTasks() {
   const box = $('#tasks'); if (!box) return;
   UNREAD = unreadBy();
+  if (typeof msgUnreadTotal === 'function') UNREAD['sys:messages'] = msgUnreadTotal();
   const groups = new Map();
   for (const k of S.L.pinned) if (appInfo(k)) groups.set(k, []);
   for (const w of [...WM.wins.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
@@ -924,6 +927,12 @@ function yarnText(y) {
 function openYarn(y) {
   closePop();
   const desk = y.rope && y.rope.desk;
+  // Tlon notifications open in Messages when they point at a DM or a channel
+  if (desk === 'groups' && S.L.prefs.tlonInMessages !== false && typeof openConvo === 'function') {
+    const w = y.wer || '', dm = w.match(/\/dm\/(~[a-z-]+|0v[0-9a-v.]+)/), ch = w.match(/\/channels\/(chat|diary|heap)\/(~[a-z-]+)\/([a-z0-9-]+)/);
+    if (dm) return void openConvo(dm[1]);
+    if (ch) return void openConvo(`${ch[1]}/${ch[2]}/${ch[3]}`);
+  }
   const d = desk && S.byDesk[desk];
   const wer = y.wer || '';
   if (d && d.docket && d.docket.href) {
@@ -1002,7 +1011,7 @@ function palsPanel(btn) {
           h('span', { class: 'grow mono ell', title: pl.ship }, shortShip(pl.ship), pl.theirs ? h('span', { class: 'faint' }, ' · wants to be pals') : !pl.mutual ? h('span', { class: 'faint' }, ' · pending') : null),
           h('button', { class: 'wb', title: 'Say hi (|hi)', onclick: async e => { e.stopPropagation(); try { await post('/hi/' + pl.ship); toast('hi sent to ' + shortShip(pl.ship), 'ok'); } catch { toast('hi failed', 'bad'); } } }, icon('hand')),
           h('button', { class: 'wb', title: 'Browse their apps', onclick: () => { closePop(); openSys('center', { tab: 'get', ship: pl.ship }); } }, icon('store')),
-          S.byDesk.groups ? h('button', { class: 'wb', title: 'Message', onclick: () => { closePop(); openApp('groups', { url: '/apps/groups/dm/' + pl.ship }); } }, icon('msg')) : null);
+          S.byDesk.groups ? h('button', { class: 'wb', title: 'Message', onclick: () => { closePop(); openConvo(pl.ship); } }, icon('msg')) : null);
       }) : h('div', { class: 'empty' }, 'No pals yet')),
       S.byDesk.pals ? h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } }, h('button', { class: 'btn', onclick: () => { closePop(); openApp('pals'); } }, icon('users'), 'Open Pals')) : null);
   };

@@ -199,6 +199,7 @@
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
       [%style ~]  [(give (respond 'text/css' (file /web/style/css))) state]
+      [%messages ~]  [(give (respond 'text/javascript' (file /web/messages/js))) state]
       [%api *]
     =/  rev=(unit @ud)
       =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))
