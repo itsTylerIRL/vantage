@@ -206,8 +206,21 @@ async function loadDesks() {
     const ds = await api('/desks');
     ds.sort((a, b) => ((a.docket && a.docket.title) || a.desk).localeCompare((b.docket && b.docket.title) || b.desk));
     S.desks = ds; S.byDesk = Object.fromEntries(ds.map(d => [d.desk, d]));
+    checkUpdate();
     emit('desks');
   } catch { }
+}
+/* this page is stale once %vantage's desk hash moves: offer a reload */
+let bootHash = null, updShown = false;
+function checkUpdate() {
+  const v = S.byDesk.vantage; if (!v) return;
+  if (!bootHash) { bootHash = v.hash; return; }
+  if (v.hash === bootHash || updShown) return;
+  updShown = true;
+  const t = h('div', { class: 'toast ok', style: { display: 'flex', alignItems: 'center', gap: '10px' } },
+    h('span', { class: 'grow' }, 'Vantage was updated on your ship'),
+    h('button', { class: 'btn pri', onclick: () => { persistWindows(); location.reload(); } }, 'Reload'));
+  $('#toasts').append(t);
 }
 async function loadVitals() {
   try {
