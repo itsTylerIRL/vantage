@@ -1,5 +1,7 @@
 # %vantage
 
+**Install:** `|install ~nosfyl %vantage` in your dojo, or search ~nosfyl in Landscape.
+
 A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style inspection and a modern desktop OS.
 
 - **Windows**: every app runs in a window you can move, resize, minimize, maximize, full-screen or pop out. Drag a window to an edge to snap it to half the screen, a corner for a quarter, or the top to maximize.
