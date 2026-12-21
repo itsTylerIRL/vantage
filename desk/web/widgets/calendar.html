@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Calendar</title>
+<link rel="stylesheet" href="/apps/vantage/widget.css">
+<style>
+  #g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 8px; text-align: center; }
+  #g span { line-height: 22px; border-radius: 5px; }
+  #g .today { background: rgba(var(--acc-rgb), .18); color: var(--acc); }
+</style>
+</head>
+<body>
+<div class="row"><span class="grow acc" id="m"></span><button id="p">‹</button><button id="n">›</button></div>
+<div id="g"></div>
+<script src="/apps/vantage/widget.js"></script>
+<script>
+  // a complete Vantage widget: copy this file to start your own
+  const $ = id => document.getElementById(id);
+  let off = 0;
+  function draw() {
+    const now = new Date(), d = new Date(now.getFullYear(), now.getMonth() + off, 1);
+    const days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    $('m').textContent = d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $('g').replaceChildren();
+    const cell = (t, c) => { const e = document.createElement('span'); e.textContent = t; e.className = c || ''; $('g').append(e); };
+    for (let i = 0; i < 7; i++) cell(new Date(2023, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }), 'dim');
+    for (let i = 0; i < d.getDay(); i++) cell('');
+    for (let i = 1; i <= days; i++) cell(i, !off && i === now.getDate() ? 'today' : '');
+  }
+  $('p').onclick = () => { off--; draw(); };
+  $('n').onclick = () => { off++; draw(); };
+  vantage.on('refresh', () => { off = 0; draw(); });
+  setInterval(draw, 60e3);
+  draw();
+</script>
+</body>
+</html>

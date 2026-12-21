@@ -169,6 +169,7 @@ function defLayout() {
       net: false,          // outside requests (weather, markets): off until asked for
       dnd: false, muted: [], sysnote: false,
       hidden: [], autostart: [],
+      home: { order: ['apps', 'system', 'widgets'], off: [], apps: [], system: [] }, // phone home page
     },
     recent: [],
     seen: {},     // desk -> hash we last showed: an OTA past it marks the app "updated"
@@ -501,12 +502,41 @@ function menu(x, y, items, owner) {
   }
   openPop(m, x, y, owner);
 }
-function popUnder(btn, el) { const r = btn.getBoundingClientRect(); openPop(el, r.right - 10 > innerWidth / 2 ? r.right - el.offsetWidth : r.left, r.bottom + 4, btn); const rr = el.getBoundingClientRect(); el.style.left = clamp(r.right - rr.width, 4, innerWidth - rr.width - 4) + 'px'; }
-document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target) && !(popOwner && popOwner.contains(e.target))) closePop(); }, true);
+function popUnder(btn, el) { if (!btn.isConnected && btn.id) btn = $('#' + btn.id) || btn; /* the tray was redrawn */ const r = btn.getBoundingClientRect(); openPop(el, r.right - 10 > innerWidth / 2 ? r.right - el.offsetWidth : r.left, r.bottom + 4, btn); const rr = el.getBoundingClientRect(); el.style.left = clamp(r.right - rr.width, 4, innerWidth - rr.width - 4) + 'px'; }
+/* touch: a long press is a right-click. iOS never sends contextmenu, Android does,
+   so we send our own and drop the native one if it follows. */
+const TOUCH = matchMedia('(hover: none)');
+const LP = { t: 0, at: 0, x: 0, y: 0, eat: false }; // eat: swallow the click that ends this touch
+document.addEventListener('pointerdown', e => {
+  LP.eat = false; clearTimeout(LP.t);
+  if (e.pointerType !== 'touch' || !e.isPrimary) return;
+  LP.x = e.clientX; LP.y = e.clientY;
+  const el = e.target;
+  LP.t = setTimeout(() => {
+    if (!el.isConnected) return;
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: LP.x, clientY: LP.y, view: window });
+    el.dispatchEvent(ev);
+    if (ev.defaultPrevented) { LP.eat = true; LP.at = Date.now(); if (navigator.vibrate) navigator.vibrate(8); }
+  }, 480);
+}, true);
+document.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - LP.x, e.clientY - LP.y) > 10) clearTimeout(LP.t); }, true);
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => clearTimeout(LP.t), true);
+document.addEventListener('contextmenu', e => {
+  if (!e.isTrusted) return;
+  clearTimeout(LP.t);
+  if (Date.now() - LP.at < 1500) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+document.addEventListener('click', e => { if (LP.eat) { LP.eat = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+document.addEventListener('pointerdown', e => {
+  if (!popEl || popEl.contains(e.target) || (popOwner && popOwner.contains(e.target))) return;
+  closePop();
+  if (e.pointerType === 'touch') LP.eat = true; // a tap outside only dismisses
+}, true);
 async function confirmAct(msg) { return window.confirm(msg); }
 
 /* ================= window manager ================= */
 const WM = { wins: new Map(), z: 100, focus: null };
+const inMobile = () => document.body.classList.contains('mobile');
 const area = () => { const w = $('#work'); return { W: w.clientWidth, H: w.clientHeight }; };
 const SNAPS = {
   max: (W, H) => [0, 0, W, H], l: (W, H) => [0, 0, W / 2, H], r: (W, H) => [W / 2, 0, W / 2, H],
@@ -567,7 +597,8 @@ function openWin(spec) {
   Object.assign(w, { el, body, titleEl, subEl, bar });
   el.addEventListener('pointerdown', () => focusWin(w), true);
   bar.addEventListener('pointerdown', e => { if (!e.target.closest('.wb')) dragStart(e, w); });
-  bar.addEventListener('dblclick', e => { if (!e.target.closest('.wb')) toggleMax(w); });
+  bar.addEventListener('dblclick', e => { if (!inMobile() && !e.target.closest('.wb')) toggleMax(w); });
+  bar.addEventListener('click', e => { if (inMobile() && !e.target.closest('.wb')) { const b = bar.getBoundingClientRect(); winMenu(w, 8, b.bottom + 2); } });
   bar.addEventListener('contextmenu', e => { e.preventDefault(); winMenu(w, e.clientX, e.clientY); });
   $$('.rz', el).forEach(r => r.addEventListener('pointerdown', e => resizeStart(e, w, r.dataset.d)));
   $('#wins').append(el);
@@ -595,7 +626,7 @@ function mountContent(w) {
 function hookFrame(w, fr) {
   try {
     const cw = fr.contentWindow, doc = cw.document;
-    doc.addEventListener('pointerdown', () => focusWin(w), true);
+    doc.addEventListener('pointerdown', () => { closePop(); focusWin(w); }, true);
     doc.addEventListener('keydown', globalKeys, true);
     const upd = () => {
       try {
@@ -614,7 +645,7 @@ function hookFrame(w, fr) {
   } catch { /* cross-origin app: nothing to hook */ }
 }
 function focusWin(w) {
-  if (!w) { WM.focus = null; $$('.win.focused').forEach(e => e.classList.remove('focused')); renderTasks(); renderAppName(); return; }
+  if (!w) { WM.focus = null; $$('.win.focused').forEach(e => e.classList.remove('focused')); renderTasks(); renderAppName(); if (inMobile()) renderMobile(); return; }
   if (w.min) { w.min = false; }
   if (WM.focus !== w || +w.el.style.zIndex !== WM.z) { w.z = ++WM.z; }
   WM.focus = w;
@@ -622,14 +653,14 @@ function focusWin(w) {
   w.el.classList.add('focused');
   place(w);
   renderTasks(); renderAppName();
-  if (document.body.classList.contains('mobile')) renderMobile();
+  if (inMobile()) renderMobile();
 }
 function topWin(except) {
   let best = null;
   for (const w of WM.wins.values()) if (w !== except && !w.min && (!best || w.z > best.z)) best = w;
   return best;
 }
-function minimize(w) { w.min = true; place(w); if (WM.focus === w) focusWin(topWin(w)); renderTasks(); saveLayout(); }
+function minimize(w) { w.min = true; place(w); if (WM.focus === w) focusWin(inMobile() ? null : topWin(w)); renderTasks(); saveLayout(); }
 function rememberGeo(w) {
   dev().geo[appKey(w)] = { x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h), mode: w.mode };
 }
@@ -641,11 +672,11 @@ function toggleMax(w) {
 function snapTo(w, mode) { w.el.classList.add('anim'); w.mode = mode; place(w); setTimeout(() => w.el.classList.remove('anim'), 180); rememberGeo(w); saveLayout(); }
 function closeWin(w) {
   if (w.cleanup) try { w.cleanup(); } catch { }
-  if (!document.body.classList.contains('mobile')) rememberGeo(w);
+  if (!inMobile()) rememberGeo(w);
   w.el.remove(); WM.wins.delete(w.id);
-  if (WM.focus === w) focusWin(topWin());
+  if (WM.focus === w) focusWin(inMobile() ? null : topWin());
   renderTasks(); saveLayout();
-  if (document.body.classList.contains('mobile')) renderMobile();
+  if (inMobile()) renderMobile();
 }
 function popOut(w) { const a = appInfo(w.desk); window.open(w.url || (a && a.href), '_blank', 'noopener'); }
 function fullscreen(w) { (w.el.requestFullscreen ? w.el.requestFullscreen() : Promise.reject()).catch(() => toggleMax(w)); }
@@ -654,18 +685,21 @@ function reloadWin(w) {
   else { if (w.cleanup) w.cleanup(); w.body.replaceChildren(); mountContent(w); }
 }
 function winMenu(w, x, y) {
+  const mob = inMobile();
   menu(x, y, [
+    mob ? { head: winTitle(w) } : null,
     w.kind === 'app' ? { label: 'Inspect', icon: 'info', on: () => inspect(w.desk) } : null,
     { label: 'Reload', icon: 'refresh', on: () => reloadWin(w) },
     w.kind === 'app' ? { label: 'Open in new tab', icon: 'pop', on: () => popOut(w) } : null,
-    { label: 'Full screen', icon: 'expand', on: () => fullscreen(w) },
-    '-',
-    { head: 'Snap' },
-    { label: 'Maximize', on: () => snapTo(w, 'max'), k: 'drag ↑' },
-    { label: 'Left half', on: () => snapTo(w, 'l'), k: 'drag ←' },
-    { label: 'Right half', on: () => snapTo(w, 'r'), k: 'drag →' },
-    { label: 'Top left / right', on: () => snapTo(w, 'tl') },
-    { label: 'Restore', on: () => snapTo(w, 'normal'), disabled: w.mode === 'normal' },
+    ...(mob ? [] : [
+      { label: 'Full screen', icon: 'expand', on: () => fullscreen(w) },
+      '-',
+      { head: 'Snap' },
+      { label: 'Maximize', on: () => snapTo(w, 'max'), k: 'drag ↑' },
+      { label: 'Left half', on: () => snapTo(w, 'l'), k: 'drag ←' },
+      { label: 'Right half', on: () => snapTo(w, 'r'), k: 'drag →' },
+      { label: 'Top left / right', on: () => snapTo(w, 'tl') },
+      { label: 'Restore', on: () => snapTo(w, 'normal'), disabled: w.mode === 'normal' }]),
     '-',
     { label: isPinned(appKey(w)) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => togglePin(appKey(w)) },
     { label: 'Minimize', icon: 'min', on: () => minimize(w) },
@@ -687,7 +721,7 @@ function showSnap(mode) {
   Object.assign(s.style, { display: 'block', left: x + 4 + 'px', top: y + 4 + 'px', width: w - 8 + 'px', height: hh - 8 + 'px' });
 }
 function dragStart(e, w) {
-  if (e.button !== 0 || document.body.classList.contains('mobile')) return;
+  if (e.button !== 0 || inMobile()) return;
   e.preventDefault();
   const sx = e.clientX, sy = e.clientY;
   const [gx, gy, gw, gh] = geom(w);
@@ -709,11 +743,11 @@ function dragStart(e, w) {
     zone = snapZone(ev.clientX, ev.clientY); showSnap(zone);
   };
   const up = () => {
-    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     document.body.classList.remove('drag-on'); showSnap(null);
     if (zone) snapTo(w, zone); else if (moved) { rememberGeo(w); saveLayout(); }
   };
-  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 function resizeStart(e, w, d) {
   if (e.button !== 0) return;
@@ -731,8 +765,8 @@ function resizeStart(e, w, d) {
     if (d.includes('n')) { const nh = Math.max(120, h0 - dy); w.y = Math.max(0, y0 + h0 - nh); w.h = y0 + h0 - w.y; }
     place(w);
   };
-  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); rememberGeo(w); saveLayout(); };
-  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('drag-on'); rememberGeo(w); saveLayout(); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 function persistWindows() {
   dev().windows = [...WM.wins.values()].sort((a, b) => a.z - b.z).map(w => ({
@@ -770,7 +804,7 @@ function touchRecent(key) { S.L.recent = [key, ...S.L.recent.filter(k => k !== k
 const isPinned = k => S.L.pinned.includes(k);
 function togglePin(k) {
   S.L.pinned = isPinned(k) ? S.L.pinned.filter(x => x !== k) : [...S.L.pinned, k];
-  renderTasks(); saveLayout();
+  renderTasks(); saveLayout(); if (inMobile()) renderMobile();
 }
 let dragKey = null, UNREAD = {};
 function renderTasks() {
@@ -789,7 +823,7 @@ function renderTasks() {
     const un = UNREAD[k] || 0, upd = !a.sys && isUpdated(k);
     const b = h('button', {
       class: 'task' + (isPinned(k) ? ' pin' : '') + (ws.length ? ' run' : '') + (active ? ' active' : ''),
-      title: a.title + (ws.length > 1 ? ` (${ws.length})` : ''), draggable: isPinned(k) ? 'true' : null,
+      title: a.title + (ws.length > 1 ? ` (${ws.length})` : ''), draggable: isPinned(k) && !TOUCH.matches ? 'true' : null,
       onclick: e => taskClick(k, ws, e.currentTarget),
       oncontextmenu: e => { e.preventDefault(); taskMenu(k, ws, e.clientX, e.clientY); },
       ondragstart: () => { dragKey = k; b.classList.add('drag'); },
@@ -817,6 +851,7 @@ function taskClick(k, ws, btn) {
     ...ws.map(w => ({ label: (w.subEl.textContent || winTitle(w)) + (w.min ? ' (min)' : ''), on: () => focusWin(w) })),
     '-', { label: 'New window', icon: 'plus', on: () => openApp(k, { fresh: true }) },
   ]);
+  popEl.style.top = Math.max(4, r.top - popEl.offsetHeight - 6) + 'px';
 }
 function taskMenu(k, ws, x, y) {
   const a = appInfo(k);
@@ -835,6 +870,7 @@ function taskMenu(k, ws, x, y) {
   const m = popEl; if (m) { const r = m.getBoundingClientRect(); m.style.top = Math.max(4, y - r.height - 6) + 'px'; }
 }
 function showDesktop() {
+  if (inMobile()) return goHome();
   const vis = [...WM.wins.values()].filter(w => !w.min);
   if (vis.length) { vis.forEach(w => { w.min = true; place(w); }); focusWin(null); }
   else [...WM.wins.values()].sort((a, b) => a.z - b.z).forEach(w => { w.min = false; place(w); focusWin(w); });
@@ -857,7 +893,7 @@ function logoMenu(btn) {
     { label: 'Settings', icon: 'gear', on: () => openSys('settings') },
     '-',
     { label: 'Open launcher', icon: 'grid', k: 'Ctrl K', on: openLauncher },
-    { label: 'Show desktop', icon: 'home', on: showDesktop },
+    { label: inMobile() ? 'Home' : 'Show desktop', icon: 'home', on: showDesktop },
     { label: 'Close all windows', icon: 'x', on: () => [...WM.wins.values()].forEach(closeWin) },
     '-',
     { label: 'Reload Vantage', icon: 'refresh', on: () => location.reload() },
@@ -887,7 +923,7 @@ function renderTray() {
     blocked ? h('button', { class: 'hb', title: `${blocked} desk(s) blocked on a kernel update`, onclick: e => otaPanel(e.currentTarget) }, icon('ota', 'warn'), h('span', { class: 'mono warn' }, blocked)) : null,
     PALS.ok ? h('button', { class: 'hb', id: 'palbtn', title: 'Pals', onclick: e => palsPanel(e.currentTarget) }, icon('users'), pon ? h('span', { class: 'mono ok' }, pon) : null) : null,
     h('button', { class: 'hb', id: 'netbtn', title: NET.authLost ? 'Session expired — log in again' : NET.ok ? `Ship reachable · ${NET.lat ?? '–'} ms` : 'Ship unreachable', onclick: e => netPanel(e.currentTarget) },
-      h('span', { class: 'dot ' + netCls }), h('span', { class: 'mono dim' }, NET.authLost ? 'login' : NET.ok ? (NET.lat ?? '–') + 'ms' : 'offline')),
+      h('span', { class: 'dot ' + netCls }), h('span', { class: 'mono dim ms' }, NET.authLost ? 'login' : NET.ok ? (NET.lat ?? '–') + 'ms' : 'offline')),
     h('button', { class: 'hb', id: 'bellbtn', title: p.dnd ? 'Notifications · do not disturb' : 'Notifications', onclick: e => notifPanel(e.currentTarget) },
       icon(p.dnd ? 'moon' : 'bell'), (() => { const n = Object.values(unreadBy()).reduce((a, b) => a + b, 0); return n ? h('span', { class: 'badge' + (p.dnd ? ' z' : '') }, n > 99 ? '99+' : n) : null; })()),
     h('button', { class: 'hb', id: 'ccbtn', title: 'Control centre', onclick: e => ccPanel(e.currentTarget) }, icon('sliders')),
@@ -902,7 +938,7 @@ function renderTray() {
 function tickClocks() {
   const now = new Date(), p = S.L.prefs;
   const mc = $('#mainclk');
-  if (mc) mc.textContent = now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }) + '  ' + fmtTime(now, undefined, p.seconds, p.h24);
+  if (mc) mc.textContent = inMobile() ? fmtTime(now, undefined, false, p.h24) : now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }) + '  ' + fmtTime(now, undefined, p.seconds, p.h24);
   $$('.clk2').forEach(e => { const w = e.dataset.lbl.split(/\s+/); e.textContent = (w.length > 1 ? w.map(x => x[0]).join('') : w[0].slice(0, 3)).toUpperCase() + ' ' + fmtTime(now, e.dataset.tz, false, true); });
   $$('[data-tick]').forEach(e => { const tz = e.dataset.tick || undefined; e.textContent = fmtTime(now, tz, e.dataset.s === '1', p.h24); });
 }
@@ -1078,6 +1114,7 @@ function applyTheme(accent) {
   st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% 30%)`);
   const m = $('meta[name=theme-color]'); if (m) m.content = '#000000';
   WALL.color(rgb);
+  tellWidgets({ vantage: 'theme', vars: themeVars() });
 }
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
@@ -1088,6 +1125,7 @@ function applyPrefs() {
   WALL.run(wall === 'isoline' && !FRAMED, p.motion !== false);
   $('#widgets').style.display = p.widgets ? '' : 'none';
   renderTray();
+  if (inMobile()) renderMobile();
 }
 
 /* ================= sparkline ================= */
@@ -1115,7 +1153,7 @@ function launchItems() {
   return { sys, apps, off };
 }
 function toggleList(key, v) {
-  const p = S.L.prefs; p[key] = p[key].includes(v) ? p[key].filter(x => x !== v) : [...p[key], v]; saveLayout();
+  const p = S.L.prefs; p[key] = p[key].includes(v) ? p[key].filter(x => x !== v) : [...p[key], v]; saveLayout(); if (inMobile()) renderMobile();
 }
 function openLauncher() {
   if (LAUNCH) return closeLauncher();
@@ -1123,7 +1161,7 @@ function openLauncher() {
   const inp = h('input', { placeholder: 'Search apps, desks, or ~ship to browse its apps', spellcheck: 'false', autocomplete: 'off' });
   const body = h('div', { class: 'lb' });
   const scrim = h('div', { id: 'scrim', onclick: closeLauncher });
-  const el = h('div', { id: 'launch' }, h('div', { class: 'q' }, icon('search'), inp, h('span', { class: 'lbl' }, S.desks.filter(launchable).length + ' apps')), body);
+  const el = h('div', { id: 'launch' }, h('div', { class: 'q' }, icon('search'), inp, h('span', { class: 'lbl' }, S.desks.filter(launchable).length + ' apps'), h('button', { class: 'wb lx', title: 'Close', onclick: closeLauncher }, icon('x'))), body);
   $('#work').append(scrim, el);
   $('#start').classList.add('on');
   LAUNCH = { el, scrim, inp, body, sel: 0, flat: [] };
@@ -1178,7 +1216,8 @@ function openLauncher() {
     else if (e.key === 'Enter') { e.preventDefault(); f[LAUNCH.sel].go(); }
   });
   draw();
-  setTimeout(() => inp.focus());
+  if (TOUCH.matches) inp.focus(); // iOS opens the keyboard only from inside the tap
+  else setTimeout(() => inp.focus());
 }
 function closeLauncher() {
   if (!LAUNCH) return;
@@ -1302,15 +1341,111 @@ const WIDGETS = {
     },
   },
 };
+/* ---- widgets from other apps (docs/WIDGETS.md) ----
+   a desk's vantage.json lists them; each is a page in a frame, or a json url we draw */
+S.widgets = null; // desk -> checked widgets, once loaded
+const isLocal = u => typeof u === 'string' && /^\/(?![\/\\])/.test(u);
+let widgetsFor = '';
+async function loadAppWidgets(force) {
+  const key = S.desks.map(d => d.desk + d.hash + d.zest).join();
+  if (!force && key === widgetsFor) return;
+  let raw;
+  try { raw = await api('/widgets'); } catch { if (!S.widgets) S.widgets = {}; return; }
+  widgetsFor = key;
+  const out = {};
+  for (const [desk, m] of Object.entries(raw || {})) {
+    const ok = (Array.isArray(m && m.widgets) ? m.widgets : []).slice(0, 12).filter(x => {
+      const good = x && /^[a-z0-9-]+$/i.test(x.id || '') && typeof x.title === 'string' && x.title && (isLocal(x.url) || isLocal(x.data));
+      if (!good) console.warn(`%${desk} vantage.json: skipped a widget (needs an id, a title, and a local url or data path)`, x);
+      return good;
+    });
+    if (ok.length) out[desk] = ok;
+  }
+  const changed = JSON.stringify(out) !== JSON.stringify(S.widgets);
+  S.widgets = out;
+  if (changed) renderWidgets();
+}
+function openAt(desk, url) { // the app's own window if it has one, moved to url
+  if (!isLocal(url)) return;
+  const ex = [...WM.wins.values()].filter(w => w.kind === 'app' && w.desk === desk).sort((a, b) => b.z - a.z)[0];
+  if (!ex) return openApp(desk, { url });
+  ex.frame.src = url; focusWin(ex);
+}
+const themeVars = () => { const c = getComputedStyle(document.documentElement); return Object.fromEntries(['--acc', '--acc-rgb', '--text', '--text2', '--dim', '--faint'].map(k => [k, c.getPropertyValue(k).trim()])); };
+const wframes = () => $$('iframe.wfr');
+function tellWidgets(m) { wframes().forEach(f => f.contentWindow && f.contentWindow.postMessage(m, location.origin)); }
+addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || !e.data.vantage) return;
+  const f = wframes().find(x => x.contentWindow === e.source); if (!f) return;
+  const m = e.data;
+  if (m.vantage === 'hello') e.source.postMessage({ vantage: 'theme', vars: themeVars() }, location.origin);
+  else if (m.vantage === 'height' && m.height > 0) f.style.height = clamp(Math.round(m.height), 40, 1200) + 'px';
+  else if (m.vantage === 'open') openAt(f.dataset.desk, m.path);
+});
+function appWidget(wd) {
+  const m = ((S.widgets || {})[wd.desk] || []).find(x => x.id === wd.wid), a = appInfo(wd.desk);
+  return {
+    title: m ? m.title : wd.name || wd.wid, w: clamp(m && +m.width || 280, 180, 600),
+    render(b) {
+      if (!m) return void add(b, h('div', { class: 'empty', style: { padding: '12px' } }, S.widgets ? 'Unavailable' : 'Loading'));
+      if (isLocal(m.url)) {
+        b.classList.add('wframe');
+        const f = h('iframe', { class: 'wfr', src: m.url, 'data-desk': wd.desk, title: m.title, style: { height: clamp(+m.height || 160, 40, 1200) + 'px' } });
+        f.addEventListener('load', () => { try { f.contentDocument.addEventListener('pointerdown', closePop, true); } catch { } });
+        return void add(b, f);
+      }
+      let gone = false;
+      const load = async () => {
+        let d = null;
+        try { const r = await fetch(m.data, { credentials: 'include', headers: { accept: 'application/json' } }); if (r.ok && !r.redirected) d = await r.json(); } catch { }
+        if (!gone) clear(b, d && typeof d === 'object' ? dataWidget(wd.desk, d, load) : h('div', { class: 'empty', style: { padding: '12px' } }, 'Unavailable'));
+      };
+      add(b, h('div', { class: 'empty', style: { padding: '12px' } }, 'Loading'));
+      load();
+      const t = setInterval(() => { if (!document.hidden) load(); }, Math.max(10, +m.refresh || 60) * 1000), off = on('refresh', load);
+      return () => { gone = true; clearInterval(t); off(); };
+    },
+    menu: () => a && a.href && a.live && wd.desk !== 'vantage' ? [{ label: 'Open ' + a.title, icon: 'pop', on: () => openApp(wd.desk) }] : [],
+  };
+}
+/* draw a widget's json: text only, local links only */
+function dataWidget(desk, d, again) {
+  const tone = t => ['ok', 'warn', 'bad', 'acc'].includes(t) ? ' ' + t : '';
+  const str = v => v == null || typeof v === 'object' ? '' : String(v).slice(0, 400);
+  const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
+  const nums = Array.isArray(d.spark) ? d.spark.map(Number).filter(Number.isFinite).slice(-200) : [];
+  const post = async b => {
+    try { const r = await fetch(b.post, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b.body === undefined ? null : b.body) }); if (!r.ok) throw 0; }
+    catch { toast(str(b.label) + ' failed', 'bad'); }
+    again();
+  };
+  return [
+    str(d.value) || str(d.label) ? h('div', { class: 'row dwv' }, str(d.value) ? h('span', { class: 'dwn' + tone(d.tone) }, str(d.value)) : null, h('span', { class: 'dim' }, str(d.label))) : null,
+    str(d.text) ? h('div', { class: 'dwt' }, str(d.text)) : null,
+    nums.length > 1 ? h('div', { class: 'dws' }, spark(nums, 230, 26)) : null,
+    list(d.rows).slice(0, 20).map(x => h(isLocal(x.url) ? 'button' : 'div', { class: 'dwr', onclick: isLocal(x.url) ? () => openAt(desk, x.url) : null },
+      h('span', { class: 'grow ell' }, str(x.label)), h('span', { class: 'mono' + tone(x.tone) }, str(x.value)))),
+    list(d.buttons).length ? h('div', { class: 'row dwb' }, list(d.buttons).slice(0, 6).map(b => isLocal(b.url) ? h('button', { class: 'btn', onclick: () => openAt(desk, b.url) }, str(b.label))
+      : isLocal(b.post) ? h('button', { class: 'btn', onclick: e => { e.currentTarget.disabled = true; post(b); } }, str(b.label)) : null)) : null,
+  ];
+}
+/* everything that can be added: ours, then each app's */
+function widgetChoices() {
+  const own = Object.entries(WIDGETS).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), has: hasW(k) && k !== 'notes', on: () => addWidget(k) }));
+  const theirs = Object.entries(S.widgets || {}).flatMap(([desk, ws]) => ws.map(x => ({ desk, label: x.title, has: S.L.widgets.some(w => w.type === 'app' && w.desk === desk && w.wid === x.id), on: () => addWidget('app', { desk, wid: x.id, name: x.title }) })));
+  return { own, theirs };
+}
 function widgetEl(wd, mobile) {
-  const T = WIDGETS[wd.type]; if (!T) return null;
+  const T = wd.type === 'app' ? appWidget(wd) : WIDGETS[wd.type]; if (!T) return null;
   const bd = h('div', { class: 'wbd' });
   const hd = h('div', { class: 'wh' }, h('span', { class: 'lbl' }, wd.title || T.title),
+    mobile ? [['↑', -1], ['↓', 1]].map(([t, n]) => h('button', { class: 'wb hm', title: n < 0 ? 'Move up' : 'Move down', onclick: () => moveWidget(wd, n) }, t)) : null,
     h('button', { class: 'wb', title: 'Widget menu', onclick: e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, [...(T.menu ? T.menu() : []), { label: 'Remove widget', icon: 'x', danger: true, on: () => removeWidget(wd) }]); } }, icon('dots')));
   const el = h('div', { class: 'wdg', 'data-w': wd.id, style: { width: T.w + 'px' } }, hd, bd);
-  const draw = () => { if (wd.type === 'notes' && bd.firstChild) return; bd.replaceChildren(); T.render(bd, wd); };
-  draw();
+  const draw = () => { if (wd.type === 'notes' && bd.firstChild) return; bd.replaceChildren(); return T.render(bd, wd); };
+  const stop = draw();
   el._off = (T.on || []).map(ev => on(ev, draw));
+  if (typeof stop === 'function') el._off.push(stop);
   if (!mobile) {
     const sp = dev().wpos[wd.id]; if (sp) { wd.x = sp.x; wd.y = sp.y; }
     { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - T.w)); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); }
@@ -1325,8 +1460,8 @@ function widgetEl(wd, mobile) {
         wd.x = clamp(Math.round((ev.clientX - sx) / 8) * 8, 0, W - 80); wd.y = clamp(Math.round((ev.clientY - sy) / 8) * 8, 0, H - 30);
         el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
       };
-      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); dev().wpos[wd.id] = { x: wd.x, y: wd.y }; saveLayout(); };
-      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('drag-on'); dev().wpos[wd.id] = { x: wd.x, y: wd.y }; saveLayout(); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
     });
   }
   return el;
@@ -1334,14 +1469,27 @@ function widgetEl(wd, mobile) {
 function renderWidgets() {
   const box = $('#widgets');
   $$('.wdg', box).forEach(e => (e._off || []).forEach(f => f()));
-  clear(box, S.L.widgets.map(wd => widgetEl(wd)));
+  // on a phone they live in the home page; building them here would clamp their desktop spots to the phone
+  clear(box, inMobile() ? null : S.L.widgets.map(wd => widgetEl(wd)));
+  if (inMobile()) renderMobile(true);
   needData();
 }
-function addWidget(type) {
+function moveWidget(wd, n) {
+  const a = S.L.widgets, i = a.indexOf(wd), j = i + n; if (i < 0 || j < 0 || j >= a.length) return;
+  a.splice(j, 0, a.splice(i, 1)[0]); renderWidgets(); saveLayout();
+}
+function addWidget(type, more) {
   const { W } = area();
-  S.L.widgets.push({ id: rid(), type, x: Math.round(W / 2 - 140), y: 60 });
+  const id = rid();
+  S.L.widgets.push({ id, type, ...more, x: Math.max(0, Math.round(W / 2 - 140)), y: 60 });
   S.L.prefs.widgets = true; applyPrefs();
   renderWidgets(); saveLayout();
+  if (inMobile()) { // show where it went
+    const hp = homePref(); hp.off = hp.off.filter(x => x !== 'widgets');
+    goHome();
+    const m = $('#mhome'), el = $(`[data-w="${id}"]`, m);
+    if (el) m.scrollTop += el.getBoundingClientRect().top - m.getBoundingClientRect().top - 20;
+  }
 }
 function removeWidget(wd) {
   S.L.widgets = S.L.widgets.filter(x => x !== wd);
@@ -1350,7 +1498,8 @@ function removeWidget(wd) {
   renderWidgets(); saveLayout();
 }
 function widgetMenu(x, y) {
-  menu(x, y, [{ head: 'Add widget' }, ...Object.entries(WIDGETS).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), icon: 'plus', on: () => addWidget(k) }))]);
+  const { own, theirs } = widgetChoices(), item = c => ({ label: c.label, icon: c.has ? 'check' : 'plus', on: c.on });
+  menu(x, y, [{ head: 'Add widget' }, ...own.map(item), ...theirs.flatMap((c, i) => [i && theirs[i - 1].desk === c.desk ? null : { head: (appInfo(c.desk) || {}).title || c.desk }, item(c)])]);
 }
 /* shown by widgets that need the outside internet until it's allowed */
 function netAsk() {
@@ -1384,12 +1533,13 @@ function needData() { loadCrypto(); loadWeather(); }
 
 /* desktop context menu */
 function deskMenu(e) {
-  if (e.target.closest('.wdg, .win')) return;
+  if (e.defaultPrevented || e.target.closest('.wdg, .win')) return; // a tile already opened its own menu
   e.preventDefault();
   menu(e.clientX, e.clientY, [
     { label: 'Open launcher', icon: 'grid', k: 'Ctrl K', on: openLauncher },
+    inMobile() ? { label: 'Edit home layout', icon: 'sliders', on: () => editHome(true) } : null,
     { label: 'Add widget…', icon: 'plus', on: () => widgetMenu(e.clientX, e.clientY) },
-    { label: 'Show desktop', icon: 'home', on: showDesktop },
+    { label: inMobile() ? 'Home' : 'Show desktop', icon: 'home', on: showDesktop },
     '-',
     { head: 'Wallpaper' },
     ...WALLS.map(w => ({ label: w[0].toUpperCase() + w.slice(1), on: () => { S.L.prefs.wall = w; applyPrefs(); saveLayout(); } })),
@@ -1400,6 +1550,11 @@ function deskMenu(e) {
 
 /* ================= native views ================= */
 const VIEWS = {};
+/* remember where a pane's scrollers are, to put them back after it redraws */
+function scrollOf(pane) {
+  const at = $$('.scroll, .slist', pane).map(e => [e.scrollTop, e.scrollLeft]);
+  return () => $$('.scroll, .slist', pane).forEach((e, i) => { if (at[i]) [e.scrollTop, e.scrollLeft] = at[i]; });
+}
 const kv = (...xs) => h('div', { class: 'kv' }, xs.map(x => x instanceof Node ? x : h('span', null, x)));
 const kvf = (k, v) => h('div', { class: 'f' }, h('span', null, k), h('span', null, v == null || v === '' ? h('span', { class: 'faint' }, '—') : v));
 const zestChip = d => {
@@ -1433,16 +1588,19 @@ function deskActions(d, { compact } = {}) {
 VIEWS.explorer = (root, w) => {
   const st = { desk: (w.opts && w.opts.desk) || 'vantage', tab: (w.opts && w.opts.tab) || 'overview', q: '', file: null, rev: null, diffRev: (w.opts && w.opts.diffRev) || null };
   const cache = {};
-  const q = h('input', { class: 'inp', placeholder: 'Filter desks', oninput: () => { st.q = q.value.toLowerCase(); drawList(); } });
+  const q = h('input', { class: 'inp', placeholder: 'Filter', oninput: () => { st.q = q.value.toLowerCase(); drawList(); } });
   const list = h('div', { class: 'slist' });
   const main = h('div', { class: 'main' });
-  root.append(h('div', { class: 'pane' }, h('div', { class: 'split' }, h('div', { class: 'side' }, q, list), main)));
+  root.append(h('div', { class: 'pane' }, h('div', { class: 'split strip' }, h('div', { class: 'side' }, q, list), main)));
   const drawList = () => {
     clear(list, S.desks.filter(d => !st.q || d.desk.includes(st.q) || ((d.docket && d.docket.title) || '').toLowerCase().includes(st.q)).map(d =>
       h('div', { class: 'si' + (d.desk === st.desk ? ' on' : ''), onclick: () => { st.desk = d.desk; st.file = null; st.rev = null; st.diffRev = null; drawList(); drawMain(); } },
         appIcon(d.desk, 'sm'), h('span', { class: 'n' }, (d.docket && d.docket.title) || d.desk),
         h('span', { class: 'dot ' + (d.blocked ? 'warn' : d.zest === 'live' ? 'ok' : '') }))));
   };
+  const showSel = () => requestAnimationFrame(() => { // phones: the desk list is a strip along the top
+    const el = $('.si.on', list); if (el && inMobile()) list.scrollLeft += el.getBoundingClientRect().left - list.getBoundingClientRect().left - 8;
+  });
   const get = async (key, path) => {
     if (cache[key] && Date.now() - cache[key].t < 20e3) return cache[key].v;
     const v = await api(path); cache[key] = { v, t: Date.now() }; return v;
@@ -1460,7 +1618,7 @@ VIEWS.explorer = (root, w) => {
     const k = d.docket || {};
     const body = h('div', { class: 'scroll' });
     clear(main,
-      h('div', { class: 'dhead' }, appIcon(d.desk, 'lg'),
+      h('div', { class: 'dhead' + (st.tab === 'files' || st.tab === 'history' ? ' slim' : '') }, appIcon(d.desk, 'lg'),
         h('div', { class: 'grow' },
           h('div', { class: 'row' }, h('h2', null, k.title || d.desk), h('span', { class: 'mono dim' }, '%' + d.desk), k.version ? h('span', { class: 'chip' }, 'v' + k.version) : null, zestChip(d0 || d)),
           k.info ? h('div', { class: 'info' }, k.info) : null,
@@ -1470,6 +1628,7 @@ VIEWS.explorer = (root, w) => {
       body);
     TABS[st.tab](body, d, k, my);
   };
+  w.layers = () => st.tab === 'files' && st.file ? [() => { st.file = null; drawMain(); }] : st.tab === 'history' && st.diffRev ? [() => { st.diffRev = null; drawMain(); }] : [];
   const TABS = {
     overview(b, d, k) {
       add(b, h('div', { class: 'pad grid2' },
@@ -1489,6 +1648,7 @@ VIEWS.explorer = (root, w) => {
           kvf('Files', h('span', { class: 'mono' }, d.files + ' · ' + bytes(d.bytes))),
           kvf('Opens at', k.href ? h('span', { class: 'mono' }, k.href) : null),
           kvf('Served by', k.glob ? h('span', { class: 'mono' }, 'glob ' + shortHash(k.glob.hash) + ' via ' + k.glob.location) : k.chad === 'site' ? 'agent (site)' : k.chad),
+          (S.widgets || {})[d.desk] ? kvf('Widgets', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, widgetChoices().theirs.filter(c => c.desk === d.desk).map(c => h('button', { class: 'btn', title: 'Add to the desktop', onclick: c.on }, icon('plus'), c.label)))) : null,
           kvf('Docket', k.chad ? h('span', { class: 'mono' }, k.chad) : h('span', { class: 'dim' }, 'no docket — not an app')))));
     },
     agents(b, d) {
@@ -1514,11 +1674,12 @@ VIEWS.explorer = (root, w) => {
         kvf('Kernel', d.kelvins.join(', ') + (d.blocked.length ? ' · blocked: ' + d.blocked.join(', ') : ''))));
     },
     async files(b, d, k, my) {
-      const split = h('div', { class: 'split', style: { height: '100%' } });
-      const side = h('div', { class: 'side', style: { width: '240px' } });
+      const split = h('div', { class: 'split md', style: { height: '100%' } }); // phones: list, then detail
+      const side = h('div', { class: 'side wide' });
       const view = h('div', { class: 'main' });
       b.style.overflow = 'hidden';
-      add(b, split); add(split, side, view);
+      add(b, split);
+      add(split, side, h('div', { class: 'main' }, h('button', { class: 'btn mback', onclick: () => { st.file = null; $$('.tn.on', side).forEach(x => x.classList.remove('on')); showFile(); } }, '‹ Files'), view));
       const revSel = h('select', { class: 'inp', style: { margin: '6px' }, onchange: () => { st.rev = revSel.value ? +revSel.value : null; st.file = null; drawMain(); } },
         h('option', { value: '' }, 'rev ' + d.rev + ' (current)'));
       add(side, revSel);
@@ -1557,6 +1718,7 @@ VIEWS.explorer = (root, w) => {
       const redraw = () => { tree.replaceChildren(); walk(t2, 0, ''); };
       redraw(); add(side, tree);
       const showFile = async () => {
+        split.classList.toggle('det', !!st.file);
         if (!st.file) return clear(view, h('div', { class: 'empty' }, paths.length + ' files · pick one'));
         const fp = st.file, img = /\/(png|jpe?g|gif|webp|svg|ico)$/.test(fp);
         const rawUrl = API + '/raw/' + d.desk + fp + (st.rev ? '?rev=' + st.rev : '');
@@ -1578,16 +1740,18 @@ VIEWS.explorer = (root, w) => {
       try { hist = await get('h:' + d.desk, '/history/' + d.desk); } catch { return add(b, h('div', { class: 'empty' }, 'Could not read history')); }
       if (my !== drawId) return;
       if (st.diffRev === 'latest') st.diffRev = hist.rev;
-      const split = h('div', { class: 'split', style: { height: '100%' } });
-      const left = h('div', { class: 'scroll', style: { flex: '0 0 360px', borderRight: '1px solid var(--line)' } });
+      const split = h('div', { class: 'split md', style: { height: '100%' } });
+      const left = h('div', { class: 'scroll revs' });
       const right = h('div', { class: 'scroll' });
       b.style.overflow = 'hidden';
-      add(b, split); add(split, left, right);
+      add(b, split);
+      add(split, left, h('div', { class: 'main' }, h('button', { class: 'btn mback', onclick: () => { st.diffRev = null; drawRevs(); drawDiff(); } }, '‹ Revisions'), right));
       const drawRevs = () => clear(left, h('table', { class: 't' }, h('thead', null, h('tr', null, h('th', null, 'Rev'), h('th', null, 'Date'), h('th', null, 'Hash'))),
         h('tbody', null, hist.revs.map(r => h('tr', { class: st.diffRev === r.rev ? 'on' : '', style: { cursor: 'pointer' }, onclick: () => { st.diffRev = r.rev; drawRevs(); drawDiff(); } },
           h('td', { class: 'mono' }, r.rev), h('td', { class: 'mono dim' }, fmtDate(r.date)), h('td', { class: 'mono faint', title: r.hash }, shortHash(r.hash)))))),
         hist.rev > hist.revs.length ? h('div', { class: 'empty' }, 'older revisions not shown') : null);
       const drawDiff = async () => {
+        split.classList.toggle('det', !!st.diffRev);
         if (!st.diffRev) return clear(right, h('div', { class: 'empty' }, hist.rev + ' revisions · pick one to see what changed'));
         clear(right, h('div', { class: 'empty' }, 'Comparing'));
         const n = st.diffRev;
@@ -1603,9 +1767,9 @@ VIEWS.explorer = (root, w) => {
       drawRevs(); drawDiff();
     },
   };
-  w.onOpts = o => { if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; if (o.diffRev) st.diffRev = o.diffRev; drawList(); drawMain(); };
+  w.onOpts = o => { if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; if (o.diffRev) st.diffRev = o.diffRev; drawList(); showSel(); drawMain(); };
   const off = on('desks', () => { drawList(); delete cache['d:' + st.desk]; });
-  drawList(); drawMain();
+  drawList(); showSel(); drawMain();
   return () => off();
 };
 function hiLine(s, mark) {
@@ -1638,7 +1802,9 @@ VIEWS.center = (root, w) => {
   const st = { tab: (w.opts && w.opts.tab) || 'installed', ship: (w.opts && w.opts.ship) || null, q: '' };
   const pane = h('div', { class: 'pane' });
   root.append(pane);
+  let shown = '';
   const draw = () => {
+    const at = shown === st.tab + st.ship && scrollOf(pane); shown = st.tab + st.ship;
     const body = h('div', { class: 'scroll' });
     clear(pane,
       h('div', { class: 'tabs' },
@@ -1648,14 +1814,15 @@ VIEWS.center = (root, w) => {
         h('button', { class: 'wb', title: 'Refresh', onclick: () => { loadDesks(); loadAllies(); } }, icon('refresh'))),
       body);
     st.tab === 'installed' ? installed(body) : getApps(body);
+    if (at) at();
   };
   const installed = b => {
     const rows = S.desks;
-    add(b, h('table', { class: 't' },
+    add(b, h('table', { class: 't apps' },
       h('thead', null, h('tr', null, ['', 'App', 'Desk', 'Version', 'Source', 'Status', 'Agents', ''].map(x => h('th', null, x)))),
       h('tbody', null, rows.map(d => {
         const k = d.docket || {}, live = d.agents.filter(a => a.live).length;
-        return h('tr', { oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [{ label: 'Inspect', icon: 'info', on: () => inspect(d.desk) }, launchable(d) ? { label: 'Open', on: () => openApp(d.desk) } : null]); } },
+        return h('tr', { onclick: e => { if (inMobile() && !e.target.closest('button')) inspect(d.desk); }, oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [{ label: 'Inspect', icon: 'info', on: () => inspect(d.desk) }, launchable(d) ? { label: 'Open', on: () => openApp(d.desk) } : null]); } },
           h('td', { style: { width: '28px' } }, appIcon(d.desk, 'sm')),
           h('td', null, k.title || h('span', { class: 'dim' }, '—')),
           h('td', { class: 'mono' }, '%' + d.desk),
@@ -1683,7 +1850,7 @@ VIEWS.center = (root, w) => {
         h('span', { class: 'n mono' }, a), h('span', { class: 'd' }, S.allies[a].length)))));
     const main = h('div', { class: 'main' }, h('div', { class: 'scroll pad' }, st.ship ? shipApps(st.ship) : h('div', { class: 'empty' }, 'Pick a publisher, or look one up')));
     b.style.overflow = 'hidden';
-    add(b, h('div', { class: 'split', style: { height: '100%' } }, side, main));
+    add(b, h('div', { class: 'split strip col', style: { height: '100%' } }, side, main));
   };
   const shipApps = s => {
     const ts = S.treaties[s];
@@ -1750,7 +1917,7 @@ VIEWS.monitor = root => {
     const v = S.vitals;
     if (!v) return clear(pane, h('div', { class: 'empty' }, 'Loading'));
     const kpi = (l, val, sub, sp) => h('div', { class: 'kpi' }, h('div', { class: 'lbl' }, l), h('div', { class: 'v' }, val, sub ? h('small', null, ' ' + sub) : null), sp || null);
-    const up = Math.floor((Date.now() - t0) / 1000);
+    const up = Math.floor((Date.now() - t0) / 1000), at = scrollOf(pane);
     clear(pane, h('div', { class: 'scroll' },
       h('div', { class: 'kpis' },
         kpi('Latency', NET.ok ? (NET.lat ?? '–') : '—', 'ms', spark(NET.hist, 120, 22)),
@@ -1776,7 +1943,7 @@ VIEWS.monitor = root => {
           kvf('Updates', v.baseSync ? h('span', { class: 'mono' }, 'from ' + v.baseSync) : h('span', { class: 'warn' }, 'no OTA source for %base')),
           kvf('Page up', h('span', { class: 'mono' }, Math.floor(up / 3600) + 'h ' + pad2(Math.floor(up / 60) % 60) + 'm')))),
       h('div', { class: 'pad', style: { paddingTop: 0 } }, h('div', { class: 'lbl sec' }, 'Desks')),
-      h('table', { class: 't' },
+      h('table', { class: 't mon' },
         h('thead', null, h('tr', null, ['Desk', 'Status', 'Source', 'Agents', 'Hash'].map(x => h('th', null, x)))),
         h('tbody', null, S.desks.map(d => h('tr', { style: { cursor: 'pointer' }, onclick: () => inspect(d.desk) },
           h('td', null, h('span', { class: 'row' }, appIcon(d.desk, 'sm'), h('span', { class: 'mono' }, '%' + d.desk))),
@@ -1784,6 +1951,7 @@ VIEWS.monitor = root => {
           h('td', { class: 'mono dim' }, srcText(d)),
           h('td', { class: 'mono' }, d.agents.map(a => h('span', { class: a.live ? '' : 'faint', style: { marginRight: '8px' } }, a.name))),
           h('td', { class: 'mono faint', title: d.hash }, shortHash(d.hash))))))));
+    at();
   };
   const offs = [on('vitals', draw), on('desks', draw), on('hark', draw)];
   draw();
@@ -1820,11 +1988,12 @@ VIEWS.settings = (root, w) => {
         'Open Vantage when you go to your ship\'s address')),
       kvf('Visitors see', h('span', { class: 'row' }, sel, path)),
       kvf('Now', h('span', { class: RT.on && !RT.held ? 'warn' : 'dim' }, `/ is served by %${own}` + (RT.on && !RT.held ? ' · taking it back within 5 min' : ''))),
-      h('div', { class: 'faint', style: { fontSize: '11px', margin: '2px 0 0 130px' } },
+      h('div', { class: 'faint hint' },
         `Only your own login opens Vantage. Anyone else, including other ships signed in with their ship, goes to the visitor page. Turning this off gives / back to %${RT.prev || 'docket'}.`));
   }
   loadRoot();
-  const draw = () => {
+  const draw = jump => {
+    const at = scrollOf(pane);
     const tzs = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['UTC']);
     const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const tzSel = h('select', { class: 'inp grow' }, tzs.map(z => h('option', { value: z, selected: z === here }, z)));
@@ -1866,7 +2035,7 @@ VIEWS.settings = (root, w) => {
 
       h('div', { class: 'lbl sec', id: 'set-privacy' }, 'Privacy'),
       kvf('Outside data', h('span', { class: 'row', style: { gap: '16px' } }, toggle('net', 'Allow widgets to fetch from the internet'))),
-      h('div', { class: 'faint', style: { fontSize: '11px', margin: '2px 0 0 130px' } }, 'Off: Vantage only talks to your ship. On: weather (open-meteo) and markets (coingecko) load from your browser. Fonts are bundled.'),
+      h('div', { class: 'faint hint' }, 'Off: Vantage only talks to your ship. On: weather (open-meteo) and markets (coingecko) load from your browser. Fonts are bundled.'),
 
       h('div', { class: 'lbl sec', id: 'set-notifs' }, 'Notifications'),
       kvf('Banners', h('span', { class: 'row', style: { gap: '16px' } }, toggle('dnd', 'Do not disturb'))),
@@ -1883,7 +2052,7 @@ VIEWS.settings = (root, w) => {
 
       h('div', { class: 'lbl sec', id: 'set-launcher' }, 'Launcher'),
       kvf('Hidden', p.hidden.length ? h('span', { class: 'row', style: { flexWrap: 'wrap' } }, p.hidden.map(d => h('button', { class: 'btn', title: 'Show again', onclick: () => { p.hidden = p.hidden.filter(x => x !== d); commit(); } }, appIcon(d, 'sm'), (appInfo(d) || {}).title || d, icon('x'))))
-        : h('span', { class: 'dim' }, 'None · right-click a launcher tile to hide it')),
+        : h('span', { class: 'dim' }, 'None · ' + (TOUCH.matches ? 'long-press' : 'right-click') + ' a launcher tile to hide it')),
       kvf('Open at login', h('span', { class: 'row', style: { flexWrap: 'wrap' } },
         p.autostart.map(k => h('button', { class: 'btn', title: 'Remove', onclick: () => { p.autostart = p.autostart.filter(x => x !== k); commit(); } }, appIcon(k, 'sm'), (appInfo(k) || {}).title || k, icon('x'))),
         (() => {
@@ -1894,8 +2063,8 @@ VIEWS.settings = (root, w) => {
       kvf('Install', h('span', { class: 'row' }, h('button', { class: 'btn', onclick: installApp }, icon('pop'), 'Install Vantage as an app'), h('span', { class: 'dim' }, matchMedia('(display-mode: standalone)').matches ? 'Running installed' : 'Own window, no browser tabs'))),
 
       h('div', { class: 'lbl sec' }, 'Widgets'),
-      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, Object.entries(WIDGETS).map(([k, T]) => h('button', { class: 'btn', onclick: () => addWidget(k) }, icon('plus'), T.title + (T.net ? ' (internet)' : '') + (hasW(k) && k !== 'notes' ? ' ✓' : '')))),
-      h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn', onclick: () => { L.widgets = defWidgets(); for (const d of Object.values(L.devices || {})) d.wpos = {}; commit(); } }, 'Reset widget layout'), h('button', { class: 'btn', onclick: () => { L.welcomed = false; welcome(); } }, 'Show welcome')),
+      h('div', { class: 'row', style: { flexWrap: 'wrap' } }, Object.values(widgetChoices()).flat().map(c => h('button', { class: 'btn', title: c.desk ? 'From %' + c.desk : null, onclick: c.on }, icon('plus'), c.label + (c.has ? ' ✓' : '')))),
+      h('div', { class: 'row', style: { marginTop: '6px' } }, inMobile() ? h('button', { class: 'btn', onclick: () => editHome(true) }, 'Edit home layout') : null, h('button', { class: 'btn', onclick: () => { L.widgets = defWidgets(); for (const d of Object.values(L.devices || {})) d.wpos = {}; commit(); } }, 'Reset widget layout'), h('button', { class: 'btn', onclick: () => { L.welcomed = false; welcome(); } }, 'Show welcome')),
 
       h('div', { class: 'lbl sec' }, 'Taskbar'),
       L.pinned.map((k, i) => { const a = appInfo(k); return h('div', { class: 'f' }, h('span', null, appIcon(k, 'sm')), h('span', { class: 'row' }, h('span', { class: 'grow' }, a ? a.title : k + ' (missing)'),
@@ -1918,38 +2087,169 @@ VIEWS.settings = (root, w) => {
         h('button', { class: 'btn danger', onclick: async () => { if (!await confirmAct('Reset the whole desktop (windows, widgets, pins, clocks, notes)?')) return; S.L = defLayout(); S.L.widgets = defWidgets(); [...WM.wins.values()].forEach(closeWin); commit(); } }, 'Reset everything')),
       h('div', { class: 'faint mono', style: { marginTop: '18px' } }, 'vantage · layout saved on your ship · ' + (JSON.stringify(S.L).length / 1024).toFixed(1) + ' kB')));
     const sec = w.opts && w.opts.sec;
-    if (sec) { // scroll only the pane: scrollIntoView would also scroll the desktop behind it
+    at();
+    if (sec && jump === true) { // scroll only the pane: scrollIntoView would also scroll the desktop behind it
       const el = $('#set-' + sec, pane), sc = el && el.closest('.scroll');
       if (sc) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 6;
     }
   };
-  w.onOpts = o => { w.opts = o; draw(); };
-  draw();
-  const off = on('desks', draw);
+  w.onOpts = o => { w.opts = o; draw(true); };
+  draw(true);
+  const off = on('desks', () => draw());
   return off;
 };
 
 /* ================= mobile ================= */
 const isMobile = () => innerWidth < 760 || (matchMedia('(pointer: coarse)').matches && innerWidth < 1000);
-function renderMobile() {
-  const m = $('#mhome'); if (!m) return;
+function goHome() { closePop(); closeLauncher(); focusWin(null); saveLayout(); }
+/* the home page is sections (apps, system, widgets) in the user's order. they stay
+   in the document between draws, so app widgets' frames don't reload */
+const SECTIONS = { apps: 'Apps', system: 'System', widgets: 'Widgets' };
+const HOME = { edit: false, pick: null, els: null };
+function homePref() {
+  const p = S.L.prefs, hp = p.home = Object.assign({ order: [], off: [], apps: [], system: [] }, p.home);
+  hp.order = [...new Set([...hp.order.filter(k => SECTIONS[k]), ...Object.keys(SECTIONS)])];
+  return hp;
+}
+function editHome(yes) {
+  if (yes) goHome();
+  HOME.edit = yes; HOME.pick = null;
+  document.body.classList.toggle('hedit', yes);
+  renderMobile();
+  if (yes) $('#mhome').scrollTop = 0;
+}
+function renderMobile(rebuild) {
+  const m = $('#mhome'); if (!m || !S.L) return;
   const anyOpen = WM.focus && !WM.focus.min;
+  $('#start').classList.toggle('on', !anyOpen);
+  if (anyOpen && HOME.edit) { HOME.edit = false; HOME.pick = null; document.body.classList.remove('hedit'); }
   m.style.display = anyOpen ? 'none' : '';
+  if (!HOME.els) {
+    HOME.els = Object.fromEntries(Object.keys(SECTIONS).map(k => [k, h('div', { class: 'hsec', 'data-s': k }, h('div', { class: 'hh' }), h('div', { class: k === 'widgets' ? 'mw' : 'lgrid' }))]));
+    HOME.bar = h('div', { class: 'hbar' });
+    m.append(HOME.bar);
+    rebuild = true;
+  }
+  const hp = homePref(), box = HOME.els.widgets.lastChild;
+  // widgets: only when the set changed, and never under someone typing a note
+  if (rebuild && !(box.contains(document.activeElement) && document.activeElement.matches('textarea'))) {
+    $$('.wdg', box).forEach(e => (e._off || []).forEach(f => f()));
+    clear(box, S.L.prefs.widgets ? S.L.widgets.map(wd => widgetEl(wd, true)) : null);
+  }
   if (anyOpen) return;
-  $$('.wdg', m).forEach(e => (e._off || []).forEach(f => f()));
-  const { sys, apps } = launchItems();
-  const tile = a => h('button', { class: 'lt', onclick: () => openApp(a.key) }, appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title));
-  clear(m,
-    h('div', { class: 'lgrid' }, apps.map(tile)),
-    h('div', { class: 'lsec lbl' }, 'System'), h('div', { class: 'lgrid' }, sys.map(tile)),
-    S.L.prefs.widgets ? h('div', { class: 'mw' }, S.L.widgets.filter(x => x.type !== 'notes' || true).map(wd => widgetEl(wd, true))) : null);
+  const top = m.scrollTop, list = launchItems();
+  const save = () => { saveLayout(); renderMobile(); };
+  // the user's order first, anything new after it
+  const sorted = (as, ks) => { const at = a => { const i = ks.indexOf(a.key); return i < 0 ? 1e6 : i; }; return [...as].sort((a, b) => at(a) - at(b)); };
+  const items = { apps: sorted(list.apps.filter(a => !S.L.prefs.hidden.includes(a.desk)), hp.apps), system: sorted(list.sys, hp.system) };
+  const tap = (sec, a) => { // editing: pick one up, then tap where it goes
+    if (!HOME.pick || HOME.pick.sec !== sec) HOME.pick = { sec, key: a.key };
+    else if (HOME.pick.key === a.key) HOME.pick = null;
+    else {
+      const ks = items[sec].map(x => x.key), to = ks.indexOf(a.key), from = ks.indexOf(HOME.pick.key);
+      if (from >= 0) ks.splice(to, 0, ks.splice(from, 1)[0]);
+      hp[sec] = ks; HOME.pick = null; return save();
+    }
+    renderMobile();
+  };
+  const tile = (sec, a) => h('button', { class: 'lt' + (HOME.pick && HOME.pick.key === a.key ? ' sel' : ''), onclick: () => HOME.edit ? tap(sec, a) : openApp(a.key), oncontextmenu: e => { e.preventDefault(); if (!HOME.edit) tileMenu(a, e.clientX, e.clientY); } },
+    appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title),
+    UNREAD[a.key] ? h('span', { class: 'nb' }, UNREAD[a.key] > 99 ? '99+' : UNREAD[a.key]) : a.desk && isUpdated(a.desk) ? h('span', { class: 'ud' }) : null);
+  const shift = (k, n) => { const o = hp.order, i = o.indexOf(k); o.splice(i + n, 0, o.splice(i, 1)[0]); save(); };
+  clear(HOME.bar, HOME.edit ? [h('span', { class: 'grow dim' }, HOME.pick ? 'Tap where it goes' : 'Tap an app to move it'),
+    h('button', { class: 'btn', onclick: () => { hp.apps = []; hp.system = []; HOME.pick = null; save(); } }, 'A–Z'),
+    h('button', { class: 'btn pri', onclick: () => editHome(false) }, 'Done')] : null);
+  hp.order.forEach((k, i) => {
+    const el = HOME.els[k], off = hp.off.includes(k);
+    el.style.display = off && !HOME.edit ? 'none' : '';
+    el.classList.toggle('off', off);
+    clear(el.firstChild, HOME.edit ? [h('span', { class: 'lbl grow' }, SECTIONS[k]),
+      h('button', { class: 'wb', title: 'Move up', disabled: i === 0, onclick: () => shift(k, -1) }, '↑'),
+      h('button', { class: 'wb', title: 'Move down', disabled: i === hp.order.length - 1, onclick: () => shift(k, 1) }, '↓'),
+      h('button', { class: 'wb' + (off ? '' : ' acc'), title: off ? 'Show' : 'Hide', onclick: () => { hp.off = off ? hp.off.filter(x => x !== k) : [...hp.off, k]; save(); } }, icon(off ? 'eyeoff' : 'check'))]
+      : k === 'system' ? h('span', { class: 'lbl' }, SECTIONS[k]) : null);
+    if (items[k]) clear(el.lastChild, items[k].map(a => tile(k, a)));
+  });
+  // moving a frame reloads it, so only when the order really changed
+  if ($$('.hsec', m).map(e => e.dataset.s).join() !== hp.order.join()) m.append(...hp.order.map(k => HOME.els[k]));
+  m.scrollTop = top;
   needData();
 }
-function applyMode() {
-  const mob = isMobile();
-  document.body.classList.toggle('mobile', mob);
-  if (mob) renderMobile();
+/* pull down at the top of the home page to refresh */
+async function refreshAll() {
+  emit('refresh'); tellWidgets({ vantage: 'refresh' });
+  const least = new Promise(r => setTimeout(r, 500)); // long enough to see it happen
+  await Promise.all([least, loadDesks().then(() => loadAppWidgets(true)), loadVitals(), loadHark(), loadPals(), syncLayout(), loadCrypto(true), loadWeather(true),
+    typeof msgLoad === 'function' ? msgLoad().catch(() => { }) : null]);
 }
+function pullToRefresh(m) {
+  const FULL = 64, tip = $('#ptr');
+  let y0 = null, x0 = 0, d = 0, busy = false;
+  const show = (px, spin) => { tip.style.transform = `translate(-50%, ${px - 40}px) rotate(${px * 4}deg)`; tip.style.opacity = px ? Math.min(1, px / FULL) : 0; tip.classList.toggle('go', px >= FULL || !!spin); tip.classList.toggle('spin', !!spin); };
+  m.addEventListener('touchstart', e => { d = 0; y0 = !busy && !HOME.edit && e.touches.length === 1 && m.scrollTop <= 0 && !e.target.closest('textarea') ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; }, { passive: true });
+  m.addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    const dy = e.touches[0].clientY - y0, dx = Math.abs(e.touches[0].clientX - x0);
+    if (!d && (dy < 0 || dx > Math.abs(dy))) { y0 = null; return; }
+    if (popEl || LP.eat) { y0 = null; d = 0; show(0); return; } // became a long press
+    d = Math.min(90, Math.max(0, dy) * .5);
+    if (d > 2 && e.cancelable) e.preventDefault();
+    show(d);
+  }, { passive: false });
+  const end = async e => {
+    if (y0 === null) return; y0 = null;
+    if (d < FULL || e.type === 'touchcancel') { d = 0; return show(0); }
+    d = 0; busy = true; show(FULL, true);
+    try { await refreshAll(); } finally { busy = false; show(0); }
+  };
+  m.addEventListener('touchend', end); m.addEventListener('touchcancel', end);
+}
+/* ---- back (Android's button, iOS's edge swipe) ----
+   each thing on screen that back should close owns one history entry: a menu, the
+   launcher, a file or conversation inside an app, the app itself. closing something
+   by hand leaves its entry behind; those are skipped when back reaches them */
+const BACK = { n: (history.state && history.state.vantage) || 0 };
+function layers() {
+  const out = [], w = WM.focus && !WM.focus.min ? WM.focus : null;
+  if (w) out.push(goHome, ...(w.layers ? w.layers() : []));
+  else if (HOME.edit) out.push(() => editHome(false));
+  if (LAUNCH) out.push(closeLauncher);
+  if (popEl) out.push(closePop);
+  return out;
+}
+function markBack() { // after a tap: browsers ignore entries added without one
+  if (!inMobile() || FRAMED || !S.L) return;
+  for (const n = layers().length; BACK.n < n;) history.pushState({ vantage: ++BACK.n }, '');
+}
+for (const ev of ['click', 'pointerup']) document.addEventListener(ev, () => setTimeout(markBack, ev === 'click' ? 0 : 60), true);
+addEventListener('popstate', e => {
+  const n = (e.state && e.state.vantage) || 0, was = BACK.n;
+  BACK.n = n;
+  if (!inMobile() || n >= was) return;
+  let ls = layers();
+  if (ls.length <= n) return history.back(); // left over from something already closed
+  while (ls.length > n) { ls.pop()(); const now = layers(); if (now.length >= ls.length + 1) break; ls = now; }
+});
+function applyMode() {
+  const mob = isMobile(), was = inMobile();
+  document.body.classList.toggle('mobile', mob);
+  document.body.classList.toggle('touch', TOUCH.matches);
+  fitKeyboard();
+  if (mob !== was) {
+    clear($('#start'), icon(mob ? 'home' : 'logo'));
+    $('#start').classList.remove('on');
+    if (S.L) { renderWidgets(); tickClocks(); }
+  } else if (mob) renderMobile();
+}
+/* the on-screen keyboard covers the page instead of resizing it: shrink to what's visible */
+function fitKeyboard() {
+  const v = window.visualViewport, st = $('#root').style;
+  if (!v || v.scale > 1.02) return;
+  const up = inMobile() && innerHeight - v.height > 120;
+  document.body.classList.toggle('kbd', up);
+  st.top = up ? v.offsetTop + 'px' : ''; st.bottom = up ? 'auto' : ''; st.height = up ? v.height + 'px' : '';
+}
+if (window.visualViewport) for (const ev of ['resize', 'scroll']) visualViewport.addEventListener(ev, fitKeyboard);
 
 /* ================= boot ================= */
 /* framed (e.g. embedded on tylerirl.com): let the host page's background show through */
@@ -2053,15 +2353,17 @@ function shell() {
       h('div', { id: 'wall' }, h('span', { class: 'mark', style: { left: '12px', bottom: '8px' }, id: 'wallmark' }, 'VANTAGE')),
       h('div', { id: 'widgets' }),
       h('div', { id: 'mhome' }),
+      h('div', { id: 'ptr' }, icon('refresh')),
       h('div', { id: 'wins' }),
       h('div', { id: 'snap' })),
     h('div', { id: 'bar' },
-      h('button', { id: 'start', title: 'Launcher (Ctrl K)', onclick: e => { if (isMobile()) { focusWin(null); renderMobile(); } else openLauncher(); } }, icon(isMobile() ? 'home' : 'logo')),
+      h('button', { id: 'start', title: 'Launcher (Ctrl K)', onclick: () => inMobile() ? goHome() : openLauncher() }, icon(isMobile() ? 'home' : 'logo')),
       h('div', { class: 'tsep' }),
       h('div', { id: 'tasks' }),
       h('div', { class: 'sp' }),
       h('button', { id: 'showdesk', title: 'Show desktop', onclick: showDesktop })),
     h('div', { id: 'toasts' }));
+  pullToRefresh($('#mhome'));
 }
 /* first visit: a short tour */
 function welcome() {
@@ -2070,14 +2372,20 @@ function welcome() {
   const scrim = h('div', { id: 'scrim', onclick: done });
   const card = h('div', { id: 'welcome' },
     h('div', { class: 'wt' }, h('img', { src: BASE + '/icon.svg', width: 34, height: 34 }), h('div', null, h('div', { class: 'head' }, 'Welcome to Vantage'), h('div', { class: 'dim' }, 'A desktop for your ship'))),
-    h('div', { class: 'wks' },
+    h('div', { class: 'wks' }, inMobile() ? [
+      k('Tap', 'an app to open it; the home button brings you back'),
+      k('Long-press', 'apps, the taskbar and the background for more'),
+      k('Title bar', 'tap it to reload, pin or open the app in a tab'),
+      k('Pull down', 'on the home page to refresh; long-press it to change the layout'),
+      k('Search', 'apps and system tools, or type ~ship to browse its apps'),
+      k('Bell', 'notifications by app; mute noisy ones or turn on do not disturb')] : [
       k('Ctrl K', 'Launcher: apps, system tools, or type ~ship to browse its apps'),
       k('Drag', 'a window to an edge or corner to snap it; to the top to maximize'),
       k('Right-click', 'taskbar, launcher tiles and the desktop for more'),
       k('Alt+Shift', '+ arrows snap the focused window · +M minimize · +W close'),
       k('Pin', 'apps to the taskbar; drag pins to reorder'),
       k('Bell', 'notifications by app; mute noisy ones or turn on do not disturb'),
-      k('···', 'on an app: inspect its files, history, agents and access')),
+      k('···', 'on an app: inspect its files, history, agents and access')]),
     h('div', { class: 'dim', style: { fontSize: '11px', margin: '10px 0 14px' } },
       'Vantage talks only to your ship. Weather and market widgets need outside data and stay off until you allow it. Windows remember their size per app and per screen.'),
     h('div', { class: 'row' },
@@ -2088,6 +2396,7 @@ function welcome() {
 }
 async function boot() {
   shell();
+  applyMode();
   document.body.classList.toggle('framed', FRAMED);
   // layout: agent first, local cache as fallback (and to paint quickly)
   let L = null;
@@ -2101,7 +2410,7 @@ async function boot() {
   await Promise.all([loadDesks(), loadVitals()]);
   if (!L) { S.L.widgets = defWidgets(); saveLayout(); }
   S.L.pinned = S.L.pinned.filter(k => k.startsWith('sys:') || S.byDesk[k]);
-  renderWidgets(); renderTasks(); renderTray();
+  renderWidgets(); renderTasks(); renderTray(); loadAppWidgets();
   if (S.vitals) $('#wallmark').textContent = 'VANTAGE · ' + S.vitals.ship.toUpperCase() + ' · ' + S.vitals.kernel.join(' ').toUpperCase();
   // restore windows
   let fw = null;
@@ -2119,7 +2428,7 @@ async function boot() {
       if (!open && (k.startsWith('sys:') ? SYS[k.slice(4)] : S.byDesk[k] && S.byDesk[k].zest === 'live')) fw = openApp(k) || fw;
     }
   }
-  focusWin(fw || topWin());
+  focusWin(fw || (inMobile() ? null : topWin()));
   applyMode();
   if (!S.L.welcomed) welcome();
   loadHark(); loadAllies(); loadPals();
@@ -2129,8 +2438,8 @@ async function boot() {
   CH.start();
   on('live', renderTray);
   on('pals', renderTray);
-  on('hark', renderTasks);
-  on('desks', () => { renderTasks(); renderAppName(); if (LAUNCH) LAUNCH.draw(); if (document.body.classList.contains('mobile')) renderMobile(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
+  on('hark', () => { renderTasks(); if (inMobile()) renderMobile(); });
+  on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobile(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
   on('hark', renderTray); on('vitals', renderTray);
   setInterval(tickClocks, 1000);
   setInterval(loadVitals, 10000);

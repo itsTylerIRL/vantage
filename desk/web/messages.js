@@ -477,10 +477,10 @@ VIEWS.messages = (root, w) => {
     M.open.add(k);
     watchKey();
     if (fresh && kindOf(k) === 'dm' && !M.dms.includes(k)) M.dms = [k, ...M.dms]; // shows until the first message makes it real
+    pane.classList.add('in'); // narrow: show it right away, loading or not
     drawSide(); drawMain();
     if (!M.convos[k] || !M.convos[k].loaded) await loadConvo(k); else loadConvo(k);
     markConvoRead(k);
-    pane.classList.add('in');
   }
   function drawMain() {
     const my = ++drawId;
@@ -532,7 +532,11 @@ VIEWS.messages = (root, w) => {
   }
   function msgEl(k, p, cont, parent) {
     const me = our();
-    const el = h('div', { class: 'm' + (cont ? ' cont' : '') + (p.author === me ? ' mine' : '') },
+    const el = h('div', { class: 'm' + (cont ? ' cont' : '') + (p.author === me ? ' mine' : ''),
+      onclick: e => { // no hover on touch: tap a message for its actions
+        if (!TOUCH.matches || e.target.closest('a, button, .mname, .mention')) return;
+        const was = el.classList.contains('act'); $$('.m.act', pane).forEach(x => x.classList.remove('act')); el.classList.toggle('act', !was);
+      } },
       cont ? h('span', { class: 'mtime-s', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent)) : avatar(p.author),
       h('div', { class: 'mbd' },
         cont ? null : h('div', { class: 'mwho' }, h('span', { class: 'mname', title: p.author, onclick: () => p.author !== me && select(p.author, true) }, nick(p.author)), h('span', { class: 'mtime', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent))),
@@ -579,8 +583,8 @@ VIEWS.messages = (root, w) => {
       sending = false; ta.disabled = false; ta.focus(); grow();
     };
     ta.addEventListener('input', () => { sessionStorage.setItem(draftKey, ta.value); grow(); });
-    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-    setTimeout(() => { grow(); if (!parent && document.activeElement === document.body) ta.focus(); }, 0);
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !TOUCH.matches) { e.preventDefault(); send(); } });
+    setTimeout(() => { grow(); if (!parent && !TOUCH.matches && document.activeElement === document.body) ta.focus(); }, 0);
     return h('div', { class: 'mcompw' }, ta, h('button', { class: 'btn pri', onclick: send, title: 'Send (Enter) · newline (Shift+Enter)' }, 'Send'));
   }
 
@@ -670,6 +674,13 @@ VIEWS.messages = (root, w) => {
       if (focused) { const ta = $('.mthread .mcomp', main) && st.thread ? $('.mthread .mcomp', main) : $('.mcomp', main); if (ta) { ta.focus(); ta.value = val; } }
       if (WM.focus === w && !document.hidden) markConvoRead(st.key);
     });
+  };
+  w.layers = () => { // what back closes, outermost first
+    const out = [];
+    if (st.narrow && pane.classList.contains('in')) out.push(() => pane.classList.remove('in'));
+    if (st.key && $('.note-read, .galview, .mbody.pad', main)) out.push(drawMain);
+    if (st.thread) out.push(() => { st.thread = null; drawMain(); });
+    return out;
   };
   w.onOpts = o => { if (o && o.key && o.key !== st.key) select(o.key, kindOf(o.key) === 'dm'); };
   const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } });

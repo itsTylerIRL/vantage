@@ -1,0 +1,5 @@
+{
+  "widgets": [
+    { "id": "calendar", "title": "Calendar", "url": "/apps/vantage/widgets/calendar.html", "width": 280, "height": 210 }
+  ]
+}

@@ -1,0 +1,22 @@
+/* Vantage's look, for widget pages: link it as /apps/vantage/widget.css.
+   widget.js keeps the colours in step with the user's accent. See docs/WIDGETS.md */
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url(/apps/vantage/fonts/jetbrains.woff2) format("woff2"); }
+@font-face { font-family: "Share Tech Mono"; font-weight: 400; font-display: swap; src: url(/apps/vantage/fonts/sharetech.woff2) format("woff2"); }
+:root {
+  --acc: #8be9fd; --acc-rgb: 139, 233, 253;
+  --text: #eaeaea; --text2: #9aafba; --dim: #5f8a99; --faint: #3b5560;
+  --ok: #50fa7b; --warn: #ffb86c; --bad: #ff5555;
+  --line: rgba(var(--acc-rgb), .14); --line2: rgba(var(--acc-rgb), .3);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body { padding: 10px 12px; color: var(--text); font: 12px/1.4 "JetBrains Mono", ui-monospace, monospace; -webkit-font-smoothing: antialiased; }
+a { color: var(--acc); text-decoration: none; }
+.big { font: 32px/1 "Share Tech Mono", monospace; color: var(--acc); }
+.lbl { font: 10px "Share Tech Mono", monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.dim { color: var(--dim); } .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); } .acc { color: var(--acc); }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+button { height: 26px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 6px; background: rgba(var(--acc-rgb), .04); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; touch-action: manipulation; }
+button:hover { border-color: var(--acc); color: var(--acc); }
+@media (hover: none) { button { min-height: 36px; min-width: 36px; } }

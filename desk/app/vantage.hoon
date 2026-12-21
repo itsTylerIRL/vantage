@@ -16,6 +16,7 @@
 ::    GET   /api/raw/<d>/<path>      one file's bytes  [?rev=n]
 ::    GET   /api/history/<d>         its last 60 revisions
 ::    GET   /api/diff/<d>/<rev>      what changed in one revision
+::    GET   /api/widgets             widgets each running desk offers
 ::    GET   /api/vitals              ship, kernel, network, desks
 ::    POST  /api/kiln/<act>/<d>      suspend revive uninstall pause resume
 ::    POST  /api/install/<ship>/<d>  install a published desk
@@ -141,7 +142,12 @@
     [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]~
   ==
 ::
-++  on-peek   on-peek:def
+++  on-peek
+  |=  =path
+  ^-  (unit (unit cage))
+  ?+  path  (on-peek:def path)
+    [%x %widgets ~]  ``json+!>(widgets-json:hc)
+  ==
 ++  on-leave  on-leave:def
 ++  on-fail   on-fail:def
 --
@@ -288,6 +294,14 @@
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
       [%style ~]  [(give (respond 'text/css' (file /web/style/css))) state]
       [%messages ~]  [(give (respond 'text/javascript' (file /web/messages/js))) state]
+      ::  for widget pages: the look, and the line back to vantage
+      ::
+      [%widget ~]
+    ?:  =([~ %css] ext.rl)
+      [(give (respond 'text/css' (file /web/widget/css))) state]
+    [(give (respond 'text/javascript' (file /web/widget/js))) state]
+      [%widgets %calendar ~]
+    [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
       [%api *]
     =/  rev=(unit @ud)
       =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))
@@ -365,6 +379,7 @@
   ::
       [%desks ~]   [(give (jr desks-json)) state]
       [%vitals ~]  [(give (jr vitals-json)) state]
+      [%widgets ~]  [(give (jr widgets-json)) state]
   ::
       [%desk @ ~]
     =/  d  (slaw %tas i.t.pax)
@@ -601,6 +616,26 @@
       docket+(docket-json d (~(get by ch) d))
       agents+a+(turn ag |=(a=dude:gall (pairs ~[name+s+a live+b+(running a)])))
   ==
+::
+::  +widgets-json: the /vantage/json of every running desk that has one
+::  (see docs/WIDGETS.md); the page checks what's inside
+::
+++  widgets-json
+  ^-  json
+  :-  %o
+  %-  ~(gas by *(map @t json))
+  %+  murn  ~(tap by pikes)
+  |=  [d=desk p=pike]
+  ^-  (unit [@t json])
+  ?.  ?=(%live zest.p)  ~
+  =/  r
+    %-  mule  |.
+    =/  f=path  (weld (dp d ~) /vantage/json)
+    ?.  .^(? %cu f)  *json
+    .^(json %cx f)
+  ?:  ?=(%| -.r)  ~
+  ?~  p.r  ~
+  `[`@t`d p.r]
 ::
 ::  +desk-json: one desk in full, for the inspector
 ::
