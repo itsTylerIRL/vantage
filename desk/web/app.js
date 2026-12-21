@@ -143,7 +143,7 @@ const SYS = {
   settings: { title: 'Settings', icon: 'gear', w: 720, h: 600 },
 };
 const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
-const WALLS = ['isoline', 'grid', 'dots', 'radar', 'plain', 'none'];
+const WALLS = ['isoline', 'none'];
 const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
@@ -1483,8 +1483,7 @@ VIEWS.settings = (root, w) => {
     clear(pane, h('div', { class: 'scroll pad' },
       h('div', { class: 'lbl sec', id: 'set-look' }, 'Appearance'),
       kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; commit(); } })),
-        h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }),
-        h('button', { class: 'btn', onclick: () => { p.accent = DEF_ACCENT; p.wall = 'isoline'; commit(); } }, 'tylerirl default'))),
+        h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }))),
       kvf('Wallpaper', seg('wall', WALLS.map(x => [x, x]))),
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
       kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),

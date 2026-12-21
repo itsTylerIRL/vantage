@@ -61,18 +61,6 @@ a:hover { text-decoration: underline; }
 
 /* wallpaper */
 #wall { position: absolute; inset: 0; pointer-events: none; }
-.wall-grid #wall { background:
-  radial-gradient(ellipse at 50% 40%, rgba(var(--acc-rgb), .05) 0%, transparent 70%),
-  linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 48px 48px,
-  linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 48px 48px,
-  var(--bg); opacity: .9; }
-.wall-dots #wall { background: radial-gradient(ellipse at 50% 40%, rgba(var(--acc-rgb), .05) 0%, transparent 70%), radial-gradient(var(--line2) 1px, transparent 1.4px) 0 0 / 24px 24px, var(--bg); }
-.wall-plain #wall { background: radial-gradient(ellipse at 50% 30%, rgba(var(--acc-rgb), .04) 0%, var(--bg) 75%); }
-.wall-radar #wall { background:
-  repeating-radial-gradient(circle at 50% 50%, transparent 0 119px, var(--line) 119px 120px),
-  linear-gradient(var(--line) 1px, transparent 1px) 50% 50% / 100% 50%,
-  linear-gradient(90deg, var(--line) 1px, transparent 1px) 50% 50% / 50% 100%,
-  radial-gradient(ellipse at 50% 50%, rgba(var(--acc-rgb), .05) 0%, var(--bg) 70%); }
 #wall .mark { position: absolute; font: 10px var(--mono); color: var(--faint); letter-spacing: .1em; }
 
 /* header */
