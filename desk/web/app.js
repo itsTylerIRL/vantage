@@ -1449,7 +1449,6 @@ VIEWS.settings = (root, w) => {
       L.pinned.map((k, i) => { const a = appInfo(k); return h('div', { class: 'f' }, h('span', null, appIcon(k, 'sm')), h('span', { class: 'row' }, h('span', { class: 'grow' }, a ? a.title : k + ' (missing)'),
         h('button', { class: 'btn ib', disabled: i === 0, onclick: () => { L.pinned.splice(i - 1, 0, L.pinned.splice(i, 1)[0]); commit(); } }, '↑'),
         h('button', { class: 'btn ib', onclick: () => { L.pinned.splice(i, 1); commit(); } }, icon('x')))); }),
-      h('div', { class: 'dim', style: { marginTop: '4px' } }, 'Pin apps from the launcher or any taskbar item (right-click). Drag pinned icons to reorder.'),
 
       h('div', { class: 'lbl sec' }, 'Layout'),
       h('div', { class: 'row' },
