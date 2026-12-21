@@ -153,6 +153,7 @@ function defLayout() {
     notes: {}, weather: null,
     prefs: { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f' },
     recent: [],
+    geo: {}, // per app: where and how big its window last was
   };
 }
 function defWidgets() {
@@ -327,10 +328,17 @@ function cascade() {
 function openWin(spec) {
   const { W, H } = area();
   const s = SYS[spec.kind];
+  // reopen an app where, and as big as, it was last time; else cascade
+  const g = !spec.restoring && S.L.geo && S.L.geo[appKey(spec)];
+  let at = cascade();
+  if (g) {
+    at = { x: g.x, y: g.y, w: g.w, h: g.h, mode: g.mode || 'normal' };
+    while ([...WM.wins.values()].some(o => appKey(o) === appKey(spec) && o.x === at.x && o.y === at.y)) { at.x += 26; at.y += 24; }
+  }
   const w = Object.assign({
     id: rid(), mode: 'normal', min: false,
     w: Math.min(s ? s.w : 1100, W - 40), h: Math.min(s ? s.h : 720, H - 30),
-  }, cascade(), spec);
+  }, at, spec);
   w.z = ++WM.z;
   const titleEl = h('span', { class: 'ttl' }, winTitle(w));
   const subEl = h('span', { class: 'sub grow' });
@@ -410,14 +418,19 @@ function topWin(except) {
   return best;
 }
 function minimize(w) { w.min = true; place(w); if (WM.focus === w) focusWin(topWin(w)); renderTasks(); saveLayout(); }
+function rememberGeo(w) {
+  if (!S.L.geo) S.L.geo = {};
+  S.L.geo[appKey(w)] = { x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h), mode: w.mode };
+}
 function toggleMax(w) {
   w.el.classList.add('anim');
   w.mode = w.mode === 'max' ? 'normal' : 'max';
-  place(w); setTimeout(() => w.el.classList.remove('anim'), 180); saveLayout();
+  place(w); setTimeout(() => w.el.classList.remove('anim'), 180); rememberGeo(w); saveLayout();
 }
-function snapTo(w, mode) { w.el.classList.add('anim'); w.mode = mode; place(w); setTimeout(() => w.el.classList.remove('anim'), 180); saveLayout(); }
+function snapTo(w, mode) { w.el.classList.add('anim'); w.mode = mode; place(w); setTimeout(() => w.el.classList.remove('anim'), 180); rememberGeo(w); saveLayout(); }
 function closeWin(w) {
   if (w.cleanup) try { w.cleanup(); } catch { }
+  if (!document.body.classList.contains('mobile')) rememberGeo(w);
   w.el.remove(); WM.wins.delete(w.id);
   if (WM.focus === w) focusWin(topWin());
   renderTasks(); saveLayout();
@@ -485,7 +498,7 @@ function dragStart(e, w) {
   const up = () => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
     document.body.classList.remove('drag-on'); showSnap(null);
-    if (zone) snapTo(w, zone); else if (moved) saveLayout();
+    if (zone) snapTo(w, zone); else if (moved) { rememberGeo(w); saveLayout(); }
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
@@ -505,7 +518,7 @@ function resizeStart(e, w, d) {
     if (d.includes('n')) { const nh = Math.max(120, h0 - dy); w.y = Math.max(0, y0 + h0 - nh); w.h = y0 + h0 - w.y; }
     place(w);
   };
-  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); saveLayout(); };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); document.body.classList.remove('drag-on'); rememberGeo(w); saveLayout(); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 function persistWindows() {
