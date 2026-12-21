@@ -22,16 +22,40 @@
 ::    POST  /api/ally/<ship>         look up what a ship publishes
 ::    POST  /api/hark/seen           mark all notifications read
 ::    POST  /api/hi/<ship>           |hi, from the pals tray
+::    GET   /api/root                whether we serve /, and who has it now
+::    POST  /api/root                <- {on: bool, guest: '/path' or ''}
+::
+::  serving /: when on, we bind / and keep it (other apps like %docket
+::  take it back when they reload, so we check every five minutes).  you
+::  are sent to /apps/vantage; anyone else to .guest, or to the login page.
 ::
 /-  docket
 /+  default-agent, dbug, server
 |%
-+$  versioned-state  $%(state-0)
++$  versioned-state  $%(state-0 state-1 state-2)
 +$  state-0
   $:  %0
       layout=(unit @t)
+      paused=(map desk [=ship =desk])
+  ==
++$  state-1
+  $:  %1
+      layout=(unit @t)
       ::  desks whose updates we paused, and where they synced from
       paused=(map desk [=ship =desk])
+      root=?
+      guest=@t
+  ==
++$  state-2
+  $:  %2
+      layout=(unit @t)
+      ::  desks whose updates we paused, and where they synced from
+      paused=(map desk [=ship =desk])
+      ::  serve / ?  where visitors go ('' is the login page), and which
+      ::  app had / before us, to give it back when we stop
+      root=?
+      guest=@t
+      prev=@tas
   ==
 +$  card  card:agent:gall
 ::  path and ship, safe inside =,  enjs:format (which has gates of those names)
@@ -49,7 +73,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-0
+=|  state-2
 =*  state  -
 ^-  agent:gall
 =<
@@ -67,7 +91,18 @@
 ++  on-load
   |=  old=vase
   ^-  (quip card _this)
-  `this(state !<(versioned-state old))
+  =/  o  !<(versioned-state old)
+  =/  new=state-2
+    ?-  -.o
+      %2  o
+      %1  [%2 layout.o paused.o root.o guest.o %docket]
+      %0  [%2 layout.o paused.o | '' %docket]
+    ==
+  :_  this(state new)
+  ?.  root.new  ~
+  :~  [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]
+      [%pass /root/check %arvo %b %wait (add now.bowl ~m5)]
+  ==
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -93,8 +128,18 @@
 ++  on-arvo
   |=  [=wire =sign-arvo]
   ^-  (quip card _this)
-  ?.  ?=([%eyre %connect ~] wire)  (on-arvo:def wire sign-arvo)
-  `this
+  ?+  wire  (on-arvo:def wire sign-arvo)
+    [%eyre *]  `this
+  ::
+  ::  every five minutes while we serve /: if someone else took it, take it back
+  ::
+      [%root %check ~]
+    ?.  root  `this
+    :_  this
+    :-  [%pass /root/check %arvo %b %wait (add now.bowl ~m5)]
+    ?:  has-root:hc  ~
+    [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]~
+  ==
 ::
 ++  on-peek   on-peek:def
 ++  on-leave  on-leave:def
@@ -156,7 +201,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-0)
+  ^-  (quip card state-2)
   =/  give
     |=  p=simple-payload:http
     ^-  (list card)
@@ -166,6 +211,7 @@
     ?.  ?=([%apps %vantage *] site.rl)  ~
     t.t.site.rl
   =?  site  =(site ~[''])  ~
+  ?.  ?=([%apps %vantage *] site.rl)  (home give req rl)
   ::  the install manifest, icons and fonts are public: browsers fetch the
   ::  manifest without cookies, and none of it says anything about the ship
   ?+    site
@@ -188,13 +234,55 @@
     `.^(octs %cx (bp q.byk.bowl pax))
   ==
 ::
+::  +home: a request for / (or anything unbound beneath it) while we hold /
+::
+++  home
+  |=  $:  give=$-(simple-payload:http (list card))
+          req=inbound-request:eyre
+          rl=request-line:server
+      ==
+  ^-  (quip card state-2)
+  :_  state
+  %-  give
+  ?.  |(=(~ site.rl) =(~[''] site.rl))  not-found:gen:server
+  ?:  authenticated.req  (redirect:gen:server '/apps/vantage/')
+  ?:  =('' guest)  (redirect:gen:server '/~/login?redirect=/apps/vantage/')
+  (redirect:gen:server guest)
+::  +has-root: is / bound to us right now?
+::
+++  has-root
+  ^-  ?
+  =/  r  (mule |.(.^((list [binding:eyre duct action:eyre]) %e (bp %bindings ~))))
+  ?:  ?=(%| -.r)  |
+  %+  lien  p.r
+  |=  [b=binding:eyre * a=action:eyre]
+  &(=(~ site.b) =(~ path.b) ?=([%app %vantage] a))
+::  +root-owner: which app serves / now
+::
+++  root-owner
+  ^-  @t
+  =/  r  (mule |.(.^((list [binding:eyre duct action:eyre]) %e (bp %bindings ~))))
+  ?:  ?=(%| -.r)  ''
+  =/  hit  (skim p.r |=([b=binding:eyre * *] &(=(~ site.b) =(~ path.b))))
+  ?~  hit  ''
+  =*  a  +>.i.hit
+  ?:  ?=(%app -.a)  app.a
+  (crip "{<-.a>}")
+::  +has-hawk: does something serve a public page at /- (hawk does)
+::
+++  has-hawk
+  ^-  ?
+  =/  r  (mule |.(.^((list [binding:eyre duct action:eyre]) %e (bp %bindings ~))))
+  ?:  ?=(%| -.r)  |
+  (lien p.r |=([b=binding:eyre * *] &(=(~ site.b) =(/'-' path.b))))
+::
 ++  private
   |=  $:  give=$-(simple-payload:http (list card))
           req=inbound-request:eyre
           rl=request-line:server
           site=(list @t)
       ==
-  ^-  (quip card state-0)
+  ^-  (quip card state-2)
   ?+    site  [(give not-found:gen:server) state]
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
@@ -217,7 +305,7 @@
           rev=(unit @ud)
           ext=(unit @ta)
       ==
-  ^-  (quip card state-0)
+  ^-  (quip card state-2)
   =/  get=?  ?=(%'GET' method.request.req)
   =/  post=?  ?=(%'POST' method.request.req)
   =/  nope  [(give (status 400)) state]
@@ -232,6 +320,48 @@
     ?.  (lte p.u.body 262.144)  [(give (status 413)) state]
     ?~  (de:json:html q.u.body)  nope
     [(give (status 204)) state(layout `q.u.body)]
+  ::
+      [%root ~]
+    ?:  get
+      :_  state
+      %-  give  %-  jr
+      %-  pairs:enjs:format
+      :~  on+b+root
+          guest+s+guest
+          held+b+has-root
+          owner+s+root-owner
+          hawk+b+has-hawk
+          prev+s+prev
+      ==
+    ?.  post  [(give (status 405)) state]
+    =/  body  body.request.req
+    ?~  body  nope
+    =/  j  (de:json:html q.u.body)
+    ?~  j  nope
+    =/  p
+      %.  u.j
+      (ot:dejs-soft:format ~[on+bo:dejs-soft:format guest+so:dejs-soft:format])
+    ?~  p  nope
+    =/  [on=? gu=@t]  u.p
+    ::  visitors go to a local path only, never off-site
+    ?.  |(=('' gu) &(=('/' (end 3 gu)) !=('//' (end [3 2] gu))))  nope
+    ::  remember who had / so we can give it back
+    =/  was=@t  root-owner
+    =?  prev  &(on !root !=('' was) !=('vantage' was))  `@tas`was
+    =/  cards=(list card)
+      ?:  &(on !root)
+        :~  [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]
+            [%pass /root/check %arvo %b %wait (add now.bowl ~m5)]
+        ==
+      ?:  &(!on root)
+        ::  eyre routes a binding to whichever app it names: hand / back
+        ?:  &(!=(%$ prev) (running prev))
+          [%pass /eyre/root %arvo %e %connect [~ /] prev]~
+        [%pass /eyre/root %arvo %e %disconnect [~ /]]~
+      ?:  &(on !has-root)
+        [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]~
+      ~
+    [(weld cards (give (status 204))) state(root on, guest gu)]
   ::
       [%desks ~]   [(give (jr desks-json)) state]
       [%vitals ~]  [(give (jr vitals-json)) state]

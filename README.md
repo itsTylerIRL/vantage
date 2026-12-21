@@ -18,6 +18,7 @@ A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style insp
 - **Widgets**: clocks, ship vitals, notifications, notes, and opt-in BTC/ETH (coingecko) and weather (open-meteo).
 - **Private by default**: Vantage only talks to your ship. Fonts are bundled. Weather and markets stay off until you allow outside data, and weather has no default location.
 - **Installable**: a web app manifest, so Chrome and Edge can install Vantage in its own window.
+- **Home page**: Settings → Home page serves Vantage at `/`, your ship's address. You land in Vantage, and visitors (including other ships signed in with their ship) see the page you choose: the login page, Hawk's public page `/-`, or any local path. Vantage checks every five minutes and takes `/` back if another app grabs it on reload. Turning it off gives `/` back to the app that had it.
 - **Saved on the ship**: the whole desktop is stored in the agent, so it follows you between browsers. Each screen size keeps its own windows, window sizes and widget spots. Add `?nosave` to the URL to try things without saving.
 - **Mobile**: a fallback with a home grid, stacked widgets and full-screen apps.
 

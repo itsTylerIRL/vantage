@@ -1797,6 +1797,33 @@ VIEWS.settings = (root, w) => {
   root.append(pane);
   const L = S.L, p = L.prefs;
   const commit = () => { applyPrefs(); renderWidgets(); renderTasks(); saveLayout(); draw(); };
+  /* serving / : lives in the agent, not the layout */
+  const homeEl = h('div');
+  let RT = null;
+  const loadRoot = async () => { try { RT = await api('/root'); } catch { RT = false; } drawHome(); };
+  const setRoot = async (on, guest) => {
+    try { await post('/root', { on, guest }); } catch { toast('Not saved: visitor page must be a path on this ship, like /guestbook', 'bad'); }
+    setTimeout(loadRoot, 1200);
+  };
+  function drawHome() {
+    if (RT === null) return clear(homeEl, h('div', { class: 'dim' }, 'Loading'));
+    if (RT === false) return clear(homeEl, h('div', { class: 'bad' }, 'Could not read'));
+    const opts = [['', 'Login page'], ...(RT.hawk ? [['/-', 'Hawk public page (/-)']] : [])];
+    const custom = RT.guest && !opts.some(o => o[0] === RT.guest);
+    const path = h('input', { class: 'inp', placeholder: '/guestbook', value: custom ? RT.guest : '', style: { width: '160px', display: custom ? '' : 'none' } });
+    const sel = h('select', { class: 'inp', onchange: e => { if (e.target.value === '*') { path.style.display = ''; path.focus(); } else { path.style.display = 'none'; setRoot(RT.on, e.target.value); } } },
+      opts.map(([v, l]) => h('option', { value: v, selected: !custom && RT.guest === v }, l)), h('option', { value: '*', selected: custom }, 'Another path…'));
+    path.addEventListener('change', () => setRoot(RT.on, path.value.trim()));
+    const own = RT.owner || 'nothing';
+    clear(homeEl,
+      kvf('Serve at /', h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', { type: 'checkbox', checked: RT.on, onchange: e => setRoot(e.target.checked, RT.guest || (RT.hawk && !RT.on ? '/-' : '')) }),
+        'Open Vantage when you go to your ship\'s address')),
+      kvf('Visitors see', h('span', { class: 'row' }, sel, path)),
+      kvf('Now', h('span', { class: RT.on && !RT.held ? 'warn' : 'dim' }, `/ is served by %${own}` + (RT.on && !RT.held ? ' · taking it back within 5 min' : ''))),
+      h('div', { class: 'faint', style: { fontSize: '11px', margin: '2px 0 0 130px' } },
+        `Only your own login opens Vantage. Anyone else, including other ships signed in with their ship, goes to the visitor page. Turning this off gives / back to %${RT.prev || 'docket'}.`));
+  }
+  loadRoot();
   const draw = () => {
     const tzs = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : ['UTC']);
     const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -1874,6 +1901,9 @@ VIEWS.settings = (root, w) => {
       L.pinned.map((k, i) => { const a = appInfo(k); return h('div', { class: 'f' }, h('span', null, appIcon(k, 'sm')), h('span', { class: 'row' }, h('span', { class: 'grow' }, a ? a.title : k + ' (missing)'),
         h('button', { class: 'btn ib', disabled: i === 0, onclick: () => { L.pinned.splice(i - 1, 0, L.pinned.splice(i, 1)[0]); commit(); } }, '↑'),
         h('button', { class: 'btn ib', onclick: () => { L.pinned.splice(i, 1); commit(); } }, icon('x')))); }),
+
+      h('div', { class: 'lbl sec', id: 'set-home' }, 'Home page'),
+      homeEl,
 
       h('div', { class: 'lbl sec', id: 'set-screens' }, 'Screens'),
       h('div', { class: 'faint', style: { fontSize: '11px', marginBottom: '6px' } }, 'Each screen size keeps its own open windows, window sizes and widget spots. Everything else is shared.'),
