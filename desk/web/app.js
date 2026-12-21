@@ -142,15 +142,16 @@ const SYS = {
   monitor: { title: 'System Monitor', icon: 'pulse', w: 860, h: 600 },
   settings: { title: 'Settings', icon: 'gear', w: 720, h: 600 },
 };
-const ACCENTS = ['#2f9bff', '#3ccf8e', '#f2b84b', '#ff6b4a', '#b48cff', '#e8edf2'];
-const WALLS = ['grid', 'dots', 'radar', 'plain'];
+const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
+const WALLS = ['isoline', 'grid', 'dots', 'radar', 'plain', 'none'];
+const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
     v: 1, pinned: ['sys:explorer', 'sys:center', 'webterm', 'groups', 'sys:monitor'],
     windows: [], widgets: [],
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
-    prefs: { accent: '#2f9bff', wall: 'grid', seconds: false, h24: true, widgets: true, units: 'f' },
+    prefs: { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f' },
     recent: [],
   };
 }
@@ -166,8 +167,11 @@ function defWidgets() {
   ];
 }
 let saveLocalOnly = new URLSearchParams(location.search).has('nosave'); // ?nosave: try things without touching the saved desktop
+const TAB = rid();
+let savedAt = 0;
 const saveLayout = debounce(() => {
   persistWindows();
+  S.L.at = savedAt = Date.now(); S.L.by = TAB;
   const body = JSON.stringify(S.L);
   try { localStorage.setItem('vantage-layout', body); } catch { }
   if (saveLocalOnly) return;
@@ -221,6 +225,19 @@ function checkUpdate() {
     h('span', { class: 'grow' }, 'Vantage was updated on your ship'),
     h('button', { class: 'btn pri', onclick: () => { persistWindows(); location.reload(); } }, 'Reload'));
   $('#toasts').append(t);
+}
+/* another tab (or device) saved newer settings: take them, keep our own windows */
+async function syncLayout() {
+  if (saveLocalOnly || document.hidden) return;
+  try {
+    const r = await api('/layout');
+    if (!r || r.by === TAB || !(r.at > savedAt)) return;
+    savedAt = r.at;
+    const mine = S.L.windows;
+    S.L = Object.assign(defLayout(), r, { windows: mine });
+    S.L.prefs = Object.assign(defLayout().prefs, r.prefs || {});
+    applyPrefs(); renderWidgets(); renderTasks(); renderTray();
+  } catch { }
 }
 async function loadVitals() {
   try {
@@ -707,9 +724,11 @@ function ccPanel(btn) {
     tile('grid', 'Widgets', 'widgets'),
     tile('refresh', 'Seconds', 'seconds'),
     tile('pulse', '24-hour', 'h24'),
-    h('div', { class: 'cct', onclick: () => { closePop(); showDesktop(); } }, icon('home'), 'Show desktop'),
+    tile('layers', 'Motion', 'motion'),
+
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Accent'),
-      ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; applyPrefs(); saveLayout(); ccPanel(btn); } }))),
+      ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; applyPrefs(); saveLayout(); ccPanel(btn); } })),
+      h('input', { type: 'color', value: p.accent, title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: () => saveLayout() })),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Wall'),
       h('div', { class: 'seg grow' }, WALLS.map(wl => h('button', { class: p.wall === wl ? 'on' : '', onclick: () => { p.wall = wl; applyPrefs(); saveLayout(); ccPanel(btn); } }, wl)))),
     h('div', { class: 'cct', onclick: () => { closePop(); widgetMenu(innerWidth / 2 - 100, 80); } }, icon('plus'), 'Add widget'),
@@ -726,12 +745,39 @@ function clockPanel(btn) {
     h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } }, h('button', { class: 'btn', onclick: () => { closePop(); openSys('settings', { sec: 'clocks' }); } }, icon('gear'), 'Edit clocks')));
   popUnder(btn, el);
 }
+/* the whole palette follows the accent: hairlines, tints, glow, muted text, wallpaper */
+function hexRgb(hx) {
+  let x = String(hx || '').replace('#', '');
+  if (x.length === 3) x = x.split('').map(c => c + c).join('');
+  const n = parseInt(x, 16);
+  return isNaN(n) || x.length !== 6 ? [139, 233, 253] : [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+function rgbHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l * 100];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const hh = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [hh * 60, s * 100, l * 100];
+}
+function applyTheme(accent) {
+  const rgb = hexRgb(accent), [hu, sa] = rgbHsl(rgb), st = document.documentElement.style;
+  const ss = Math.min(sa, 100) * 0.28; // greys carry a little of the accent's hue
+  st.setProperty('--acc', `rgb(${rgb.join(',')})`);
+  st.setProperty('--acc-rgb', rgb.join(', '));
+  st.setProperty('--text2', `hsl(${hu} ${Math.max(10, ss * .8)}% 67%)`);
+  st.setProperty('--dim', `hsl(${hu} ${Math.max(12, ss)}% 48%)`);
+  st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% 30%)`);
+  const m = $('meta[name=theme-color]'); if (m) m.content = '#000000';
+  WALL.color(rgb);
+}
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
-  b.style.setProperty('--acc', p.accent);
-  b.style.setProperty('--acc-d', p.accent + '33');
+  applyTheme(p.accent);
   WALLS.forEach(w => b.classList.remove('wall-' + w));
-  b.classList.add('wall-' + (WALLS.includes(p.wall) ? p.wall : 'grid'));
+  const wall = WALLS.includes(p.wall) ? p.wall : 'isoline';
+  b.classList.add('wall-' + wall);
+  WALL.run(wall === 'isoline' && !FRAMED, p.motion !== false);
   $('#widgets').style.display = p.widgets ? '' : 'none';
   renderTray();
 }
@@ -1432,15 +1478,16 @@ VIEWS.settings = (root, w) => {
         if (!(r.results || []).length) clear(wxRes, h('div', { class: 'dim' }, 'No matches'));
       } catch { clear(wxRes, h('div', { class: 'bad' }, 'Lookup failed')); }
     };
-    const seg = (key, opts) => h('div', { class: 'seg', style: { width: '260px' } }, opts.map(([v, l]) => h('button', { class: p[key] === v ? 'on' : '', onclick: () => { p[key] = v; if (key === 'units') { S.weather = null; loadWeather(true); } commit(); } }, l)));
+    const seg = (key, opts) => h('div', { class: 'seg', style: { width: '380px' } }, opts.map(([v, l]) => h('button', { class: p[key] === v ? 'on' : '', onclick: () => { p[key] = v; if (key === 'units') { S.weather = null; loadWeather(true); } commit(); } }, l)));
     const toggle = (key, l) => h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', { type: 'checkbox', checked: !!p[key], onchange: e => { p[key] = e.target.checked; commit(); } }), l);
     clear(pane, h('div', { class: 'scroll pad' },
       h('div', { class: 'lbl sec', id: 'set-look' }, 'Appearance'),
       kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; commit(); } })),
-        h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, onchange: e => { p.accent = e.target.value; commit(); } }))),
+        h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }),
+        h('button', { class: 'btn', onclick: () => { p.accent = DEF_ACCENT; p.wall = 'isoline'; commit(); } }, 'tylerirl default'))),
       kvf('Wallpaper', seg('wall', WALLS.map(x => [x, x]))),
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
-      kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'))),
+      kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),
       kvf('Units', seg('units', [['f', '°F · mph'], ['c', '°C · km/h']])),
 
       h('div', { class: 'lbl sec', id: 'set-clocks' }, 'World clocks'),
@@ -1501,6 +1548,93 @@ function applyMode() {
 }
 
 /* ================= boot ================= */
+/* framed (e.g. embedded on tylerirl.com): let the host page's background show through */
+const FRAMED = (() => { try { return window.top !== window.self; } catch { return true; } })();
+
+/* ================= isoline wallpaper =================
+   hairline contours of a slowly warping noise field, tinted by the accent */
+const WALL = (() => {
+  let cv, gl, prog, raf = 0, on = false, anim = true, col = [139, 233, 253], t0 = performance.now(), last = 0, uRes, uTime, uA, uB;
+  const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uTime; uniform vec3 uA; uniform vec3 uB;
+out vec4 o;
+float hs(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float ns(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
+  return mix(mix(hs(i), hs(i + vec2(1, 0)), u.x), mix(hs(i + vec2(0, 1)), hs(i + vec2(1, 1)), u.x), u.y); }
+float fbm(vec2 p) { float v = 0., a = .5; mat2 m = mat2(.8, .6, -.6, .8);
+  for (int i = 0; i < 5; i++) { v += a * ns(p); p = m * p * 2.03; a *= .5; } return v; }
+void main() {
+  vec2 uv = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
+  float t = uTime * .018;
+  vec2 q = vec2(fbm(uv * 1.3 + vec2(t, -t * .7)), fbm(uv * 1.3 + vec2(5.2 - t * .8, 1.3 + t)));
+  float f = fbm(uv * 1.05 + q * 1.4);
+  float lv = f * 13.;
+  float g = min(fract(lv), 1. - fract(lv));
+  float w = fwidth(lv);
+  float line = 1. - smoothstep(0., w * 1.6, g);
+  float glow = (1. - smoothstep(0., w * 7., g)) * .35;
+  float fade = smoothstep(.32, .78, fbm(uv * .55 + vec2(-t * .5, t * .4) + 11.));
+  float pulse = .55 + .45 * sin(lv * .9 - uTime * .35);
+  vec3 c = mix(uA, uB, smoothstep(.3, .7, q.x));
+  float vig = 1. - .55 * dot(uv * .9, uv * .9);
+  o = vec4(c * (line + glow) * (.25 + .75 * fade) * pulse * vig * .95, 1.);
+}`;
+  const VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
+  function init() {
+    if (gl !== undefined) return !!gl;
+    cv = h('canvas');
+    gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' }) || null;
+    if (!gl) return false;
+    const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return false; }
+    gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    [uRes, uTime, uA, uB] = ['uRes', 'uTime', 'uA', 'uB'].map(n => gl.getUniformLocation(prog, n));
+    return true;
+  }
+  function size() {
+    if (!cv) return;
+    const s = 0.6, w = Math.max(1, Math.round(cv.clientWidth * s)), hh = Math.max(1, Math.round(cv.clientHeight * s));
+    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+  }
+  function draw(now) {
+    size();
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.uniform2f(uRes, cv.width, cv.height);
+    gl.uniform1f(uTime, anim ? (now - t0) / 1000 : 40);
+    const a = col.map(x => x / 255), b = [0.741, 0.576, 0.976]; // accent → dracula violet, like the site
+    gl.uniform3f(uA, ...a); gl.uniform3f(uB, ...b);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function loop(now) {
+    raf = 0;
+    if (!on || document.hidden) return;
+    if (now - last > 40) { last = now; draw(now); }
+    if (anim) raf = requestAnimationFrame(loop);
+  }
+  const kick = () => { if (on && !raf) raf = requestAnimationFrame(loop); };
+  document.addEventListener('visibilitychange', kick);
+  addEventListener('resize', debounce(() => { if (on) { last = 0; kick(); } }, 100));
+  return {
+    run(yes, motion) {
+      on = yes; anim = motion && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const wall = $('#wall');
+      if (!yes) { if (cv && cv.parentNode) cv.remove(); return; }
+      if (!init()) return;
+      if (!cv.parentNode) wall.prepend(cv);
+      last = 0; kick();
+    },
+    color(rgb) { col = rgb; if (on) { last = 0; kick(); } },
+  };
+})();
+
 function shell() {
   const root = $('#root');
   clear(root,
@@ -1527,12 +1661,15 @@ function shell() {
 }
 async function boot() {
   shell();
+  document.body.classList.toggle('framed', FRAMED);
   // layout: agent first, local cache as fallback (and to paint quickly)
   let L = null;
   try { L = JSON.parse(localStorage.getItem('vantage-layout') || 'null'); } catch { }
   try { const r = await api('/layout'); if (r) L = typeof r === 'string' ? JSON.parse(r) : r; } catch { }
   S.L = Object.assign(defLayout(), L || {});
   S.L.prefs = Object.assign(defLayout().prefs, S.L.prefs || {});
+  savedAt = S.L.at || 0;
+  if (!(S.L.prefs.theme >= 3)) Object.assign(S.L.prefs, { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true }); // move older desktops onto the tylerirl theme
   applyPrefs();
   await Promise.all([loadDesks(), loadVitals()]);
   if (!L) { S.L.widgets = defWidgets(); saveLayout(); }
@@ -1556,6 +1693,7 @@ async function boot() {
   setInterval(loadVitals, 10000);
   setInterval(loadDesks, 20000);
   setInterval(loadHark, 20000);
+  setInterval(syncLayout, 15000);
   setInterval(needData, 60000);
   addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) place(w); applyMode(); }, 80));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVitals(); loadHark(); loadDesks(); } });
