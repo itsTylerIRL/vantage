@@ -107,7 +107,7 @@ Point `url` at any page your app serves. Two optional files make it match Vantag
 </body>
 ```
 
-**`widget.css`** gives you a transparent background, fonts, buttons, and the classes `big`, `lbl`, `dim`, `ok`, `warn`, `bad`, `acc`, `row` and `grow`. It sets the variables `--acc`, `--acc-rgb`, `--text`, `--text2`, `--dim`, `--faint`, `--line` and `--line2`.
+**`widget.css`** gives you a transparent background, fonts, buttons, and the classes `big`, `lbl`, `dim`, `ok`, `warn`, `bad`, `acc`, `row` and `grow`. It sets the variables `--acc`, `--acc-rgb`, `--text`, `--text2`, `--dim`, `--faint`, `--ok`, `--warn`, `--bad`, `--line` and `--line2`. Use these rather than fixed colours, so your widget works in light mode too.
 
 **`widget.js`** keeps those colours matched to the user's accent, sizes the widget to fit your page, and adds:
 
@@ -115,7 +115,7 @@ Point `url` at any page your app serves. Two optional files make it match Vantag
 |---|---|
 | `vantage.open(path)` | Open your app at `path` in a Vantage window. |
 | `vantage.on('refresh', fn)` | The user pulled to refresh. |
-| `vantage.on('theme', fn)` | The accent changed. The CSS variables are already updated; use this to redraw a canvas. |
+| `vantage.on('theme', fn)` | The accent or the light/dark mode changed. The CSS variables are already updated; use this to redraw a canvas. `fn` gets `{ light }`, and `<html>` has the class `light` in light mode. |
 | `vantage.inside` | `false` when the page is opened outside Vantage. |
 
 Tips:

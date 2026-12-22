@@ -538,6 +538,12 @@
     [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
+      ::  draws sigils; big and never changes, so let browsers keep it
+      ::
+      [%sigil ~]
+    :_  state
+    %-  give
+    [[200 ~[['content-type' 'text/javascript'] ['cache-control' 'private, max-age=31536000']]] `(file /web/sigil/js)]
       [%api *]
     =/  rev=(unit @ud)
       =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))

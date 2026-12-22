@@ -7,7 +7,7 @@ SYS.terminal = { title: 'Terminal', icon: 'term', w: 820, h: 520 };
 const TERMS = {}; // session → { lines, x, y }: kept in this page only, never saved (it can hold secrets)
 const TERM_MAX = 3000;
 const termFor = ses => TERMS[ses] || (TERMS[ses] = { lines: [], x: 0, y: 0 });
-const tintCss = t => !t ? '' : typeof t === 'object' ? `rgb(${+t.r},${+t.g},${+t.b})` : ({ r: '#ff5555', g: '#50fa7b', b: '#6f9bff', c: '#8be9fd', m: '#ff79c6', y: '#f1fa8c', k: '#555', w: '#eaeaea' })[t] || '';
+const tintCss = t => !t ? '' : typeof t === 'object' ? `rgb(${+t.r},${+t.g},${+t.b})` : 'rgbcmykw'.includes(t) ? `var(--t-${t})` : ''; // colours in style.css: they differ in light mode
 
 /* apply one blit. rows count up from the bottom of the screen, like dill's */
 function blitTo(t, b, fx) {

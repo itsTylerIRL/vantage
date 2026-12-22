@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
+<meta name="referrer" content="same-origin">
 <title>Vantage</title>
 <link rel="icon" href="/apps/vantage/icon.svg">
 <link rel="manifest" href="/apps/vantage/manifest.webmanifest">
@@ -12,8 +13,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="preload" href="/apps/vantage/fonts/jetbrains.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  html, body { background: #000; }
-  #boot { position: fixed; inset: 0; z-index: 99999; background: #000; transition: opacity .45s; }
+  html, body, #boot { background: #000; }
+  html.light, html.light body, html.light #boot { background: #e9eef1; }
+  #boot { position: fixed; inset: 0; z-index: 99999; transition: opacity .45s; }
   #boot.out { opacity: 0; pointer-events: none; }
   #boot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 </style>
@@ -28,13 +30,18 @@
 'use strict';
 const LOADER = (() => {
   const TAU = Math.PI * 2, still = matchMedia('(prefers-reduced-motion: reduce)');
-  let acc = [139, 233, 253], motion = true;
-  try { // your accent, before the ship has answered
+  /* light mode: the accents are made for black, so darken one until it reads on
+     a pale page (4.5:1 against it) and keep its hue */
+  const lum = c => c.map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], 0);
+  const ink = rgb => { const lo = Math.min(...rgb), hi = Math.max(...rgb, 1), cut = lo * Math.min(1, (hi - lo) / hi * 2); let c = rgb.map(x => (x - cut) * hi / (hi - cut || 1)), i = 0; while (i++ < 60 && .84 / (lum(c) + .05) < 4.9) c = c.map(x => x * .95); return c.map(Math.round); };
+  let raw = [139, 233, 253], acc = raw, motion = true, light = false;
+  const root = document.documentElement;
+  const tint = (rgb, m, l) => { raw = rgb; motion = m; light = !!l; acc = light ? ink(raw) : raw; VIO = light ? [107, 65, 196] : [189, 147, 249]; root.classList.toggle('light', light); };
+  let VIO = [189, 147, 249];
+  try { // your accent and mode, before the ship has answered
     const p = JSON.parse(localStorage.getItem('vantage-layout')).prefs, m = /^#(..)(..)(..)$/.exec(p.accent);
-    if (m) acc = m.slice(1).map(x => parseInt(x, 16));
-    motion = p.motion !== false;
+    tint(m ? m.slice(1).map(x => parseInt(x, 16)) : raw, p.motion !== false, p.light);
   } catch { }
-  const VIO = [189, 147, 249];
   const mix = (k, a) => { k = Math.max(0, Math.min(1, k)); return `rgba(${acc.map((x, i) => Math.round(x + (VIO[i] - x) * k))},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };
   const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
   const hash = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
@@ -124,14 +131,14 @@ const LOADER = (() => {
         if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
         c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
         const t = calm ? 4 : Math.max(0, now - t0) / 1000 + base;
-        scene(c, w, h, t, { bg: '#000', ...o, out: calm ? 0 : o.out ? o.out() : 0 });
+        scene(c, w, h, t, { bg: light ? '#e9eef1' : '#000', ...o, out: calm ? 0 : o.out ? o.out() : 0 });
         if (o.over) o.over(c, w, h, t);
       }
       setTimeout(() => requestAnimationFrame(frame), calm ? 250 : 0);
     };
     requestAnimationFrame(frame);
   }
-  return { run, mix, ease, tint(rgb, m) { acc = rgb; motion = m; } };
+  return { run, mix, ease, tint, ink };
 })();
 
 const BOOT = (() => {

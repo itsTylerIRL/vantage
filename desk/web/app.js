@@ -65,6 +65,8 @@ const P = {
   home: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   copy: '<rect x="8" y="8" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V4H4v12h4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  sun: '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  side: '<path d="M4 5h16v14H4zM9.5 5v14" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   layers: '<path d="m12 4 9 5-9 5-9-5zM3 14l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   power: '<path d="M12 3v8M7 6a7 7 0 1 0 10 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   users: '<circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M15.5 5a3 3 0 0 1 0 6M17 14.2c2.4.6 4 2.8 4 5.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
@@ -173,7 +175,7 @@ function defLayout() {
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
     prefs: {
-      theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f',
+      theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f', light: false,
       net: false,          // outside requests (weather, markets): off until asked for
       dnd: false, muted: [], sysnote: false,
       hidden: [], autostart: [],
@@ -1180,7 +1182,7 @@ function ccPanel(btn) {
     tile('refresh', 'Seconds', 'seconds'),
     tile('pulse', '24-hour', 'h24'),
     tile('layers', 'Motion', 'motion'),
-
+    tile('sun', 'Light mode', 'light'),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Accent'),
       ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; applyPrefs(); saveLayout(); ccPanel(btn); } })),
       h('input', { type: 'color', value: p.accent, title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: () => saveLayout() })),
@@ -1234,27 +1236,27 @@ function rgbHsl([r, g, b]) {
   const hh = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [hh * 60, s * 100, l * 100];
 }
-function applyTheme(accent) {
-  const rgb = hexRgb(accent), [hu, sa] = rgbHsl(rgb), st = document.documentElement.style;
+function applyTheme(accent, light) {
+  const rgb = light ? LOADER.ink(hexRgb(accent)) : hexRgb(accent), [hu, sa] = rgbHsl(rgb), st = document.documentElement.style;
   const ss = Math.min(sa, 100) * 0.28; // greys carry a little of the accent's hue
   st.setProperty('--acc', `rgb(${rgb.join(',')})`);
   st.setProperty('--acc-rgb', rgb.join(', '));
-  st.setProperty('--text2', `hsl(${hu} ${Math.max(10, ss * .8)}% 67%)`);
-  st.setProperty('--dim', `hsl(${hu} ${Math.max(12, ss)}% 48%)`);
-  st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% 30%)`);
-  const m = $('meta[name=theme-color]'); if (m) m.content = '#000000';
-  WALL.color(rgb);
-  tellWidgets({ vantage: 'theme', vars: themeVars() });
+  st.setProperty('--text2', `hsl(${hu} ${Math.max(10, ss * .8)}% ${light ? 30 : 67}%)`);
+  st.setProperty('--dim', `hsl(${hu} ${Math.max(12, ss)}% ${light ? 38 : 48}%)`);
+  st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% ${light ? 47 : 30}%)`);
+  const m = $('meta[name=theme-color]'); if (m) m.content = light ? '#e9eef1' : '#000000';
+  WALL.color(rgb, light);
+  tellWidgets({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
 }
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
-  applyTheme(p.accent);
-  LOADER.tint(hexRgb(p.accent), p.motion !== false);
+  LOADER.tint(hexRgb(p.accent), p.motion !== false, p.light); // also puts .light on the page
+  applyTheme(p.accent, !!p.light);
   WALLS.forEach(w => b.classList.remove('wall-' + w));
   const wall = WALLS.includes(p.wall) ? p.wall : 'isoline';
   b.classList.add('wall-' + wall);
-  const pic = wall === 'image' && (p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100;
-  $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
+  const pic = wall === 'image' && (p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100, veil = p.light ? '233,238,241' : '0,0,0';
+  $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(${veil},${dim}), rgba(${veil},${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
   WALL.run(wall === 'isoline' && !FRAMED, p.motion !== false);
   $('#widgets').style.display = p.widgets ? '' : 'none';
   renderTray();
@@ -1688,14 +1690,14 @@ function openAt(desk, url) { // the app's own window if it has one, moved to url
   if (!ex) return openApp(desk, { url });
   ex.frame.src = url; focusWin(ex);
 }
-const themeVars = () => { const c = getComputedStyle(document.documentElement); return Object.fromEntries(['--acc', '--acc-rgb', '--text', '--text2', '--dim', '--faint'].map(k => [k, c.getPropertyValue(k).trim()])); };
+const themeVars = () => { const c = getComputedStyle(document.documentElement); return Object.fromEntries(['--acc', '--acc-rgb', '--text', '--text2', '--dim', '--faint', '--ok', '--warn', '--bad'].map(k => [k, c.getPropertyValue(k).trim()])); };
 const wframes = () => $$('iframe.wfr');
 function tellWidgets(m) { wframes().forEach(f => f.contentWindow && f.contentWindow.postMessage(m, location.origin)); }
 addEventListener('message', e => {
   if (e.origin !== location.origin || !e.data || !e.data.vantage) return;
   const f = wframes().find(x => x.contentWindow === e.source); if (!f) return;
   const m = e.data;
-  if (m.vantage === 'hello') e.source.postMessage({ vantage: 'theme', vars: themeVars() }, location.origin);
+  if (m.vantage === 'hello') e.source.postMessage({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() }, location.origin);
   else if (m.vantage === 'height' && m.height > 0) f.style.height = clamp(Math.round(m.height), 40, 1200) + 'px';
   else if (m.vantage === 'open') openAt(f.dataset.desk, m.path);
 });
@@ -2351,15 +2353,16 @@ VIEWS.settings = (root, w) => {
         if (!(r.results || []).length) clear(wxRes, h('div', { class: 'dim' }, 'No matches'));
       } catch { clear(wxRes, h('div', { class: 'bad' }, 'Lookup failed')); }
     };
-    const seg = (key, opts) => h('div', { class: 'seg', style: { width: '380px' } }, opts.map(([v, l]) => h('button', { class: p[key] === v ? 'on' : '', onclick: () => { p[key] = v; if (key === 'units') { S.weather = null; loadWeather(true); } commit(); } }, l)));
+    const seg = (key, opts) => h('div', { class: 'seg', style: { width: '380px' } }, opts.map(([v, l]) => h('button', { class: (typeof v === 'boolean' ? !!p[key] : p[key]) === v ? 'on' : '', onclick: () => { p[key] = v; if (key === 'units') { S.weather = null; loadWeather(true); } commit(); } }, l)));
     const toggle = (key, l) => h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', { type: 'checkbox', checked: !!p[key], onchange: e => { p[key] = e.target.checked; commit(); } }), l);
     clear(pane, h('div', { class: 'scroll pad' },
       h('div', { class: 'lbl sec', id: 'set-look' }, 'Appearance'),
+      kvf('Mode', seg('light', [[false, 'dark'], [true, 'light']])),
       kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; commit(); } })),
         h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }))),
       kvf('Wallpaper', h('div', { class: 'seg', style: { width: '380px' } }, WALLS.map(x => h('button', { class: p.wall === x ? 'on' : '', onclick: () => setWall(x) }, x)))),
       p.wall === 'image' ? kvf('Picture', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('button', { class: 'btn', onclick: pickWall }, icon('up'), 'Choose'), h('button', { class: 'btn', onclick: () => openSys('storage') }, icon('cloud'), 'Storage'),
-        h('input', { type: 'range', title: 'Darken', min: 0, max: 90, value: p.wallDim === undefined ? 45 : p.wallDim, style: { width: '140px' }, oninput: e => { p.wallDim = +e.target.value; applyPrefs(); }, onchange: () => saveLayout() }))) : null,
+        h('input', { type: 'range', title: p.light ? 'Lighten' : 'Darken', min: 0, max: 90, value: p.wallDim === undefined ? 45 : p.wallDim, style: { width: '140px' }, oninput: e => { p.wallDim = +e.target.value; applyPrefs(); }, onchange: () => saveLayout() }))) : null,
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
       kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),
       kvf('Units', seg('units', [['f', '°F · mph'], ['c', '°C · km/h']])),
@@ -2618,10 +2621,10 @@ async function wallFrom(blob) {
 /* ================= isoline wallpaper =================
    hairline contours of a slowly warping noise field, tinted by the accent */
 const WALL = (() => {
-  let cv, gl, prog, raf = 0, on = false, anim = true, col = [139, 233, 253], t0 = performance.now(), last = 0, uRes, uTime, uA, uB;
+  let cv, gl, prog, raf = 0, on = false, anim = true, col = [139, 233, 253], pale = false, t0 = performance.now(), last = 0, uRes, uTime, uA, uB, uBg;
   const FS = `#version 300 es
 precision highp float;
-uniform vec2 uRes; uniform float uTime; uniform vec3 uA; uniform vec3 uB;
+uniform vec2 uRes; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uBg;
 out vec4 o;
 float hs(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float ns(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
@@ -2642,7 +2645,7 @@ void main() {
   float pulse = .55 + .45 * sin(lv * .9 - uTime * .35);
   vec3 c = mix(uA, uB, smoothstep(.3, .7, q.x));
   float vig = 1. - .55 * dot(uv * .9, uv * .9);
-  o = vec4(c * (line + glow) * (.25 + .75 * fade) * pulse * vig * .95, 1.);
+  o = vec4(uBg + (c - uBg) * (line + glow) * (.25 + .75 * fade) * pulse * vig * (uBg.x > .5 ? .5 : .95), 1.);
 }`;
   const VS = `#version 300 es
 in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
@@ -2660,7 +2663,7 @@ in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    [uRes, uTime, uA, uB] = ['uRes', 'uTime', 'uA', 'uB'].map(n => gl.getUniformLocation(prog, n));
+    [uRes, uTime, uA, uB, uBg] = ['uRes', 'uTime', 'uA', 'uB', 'uBg'].map(n => gl.getUniformLocation(prog, n));
     return true;
   }
   function size() {
@@ -2673,8 +2676,8 @@ in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
     gl.viewport(0, 0, cv.width, cv.height);
     gl.uniform2f(uRes, cv.width, cv.height);
     gl.uniform1f(uTime, anim ? (now - t0) / 1000 : 40);
-    const a = col.map(x => x / 255), b = [0.741, 0.576, 0.976]; // accent → dracula violet, like the site
-    gl.uniform3f(uA, ...a); gl.uniform3f(uB, ...b);
+    const a = col.map(x => x / 255), b = pale ? [.42, .255, .77] : [0.741, 0.576, 0.976], bg = pale ? [.914, .933, .945] : [0, 0, 0]; // accent → dracula violet, like the site
+    gl.uniform3f(uA, ...a); gl.uniform3f(uB, ...b); gl.uniform3f(uBg, ...bg);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   function loop(now) {
@@ -2695,7 +2698,7 @@ in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
       if (!cv.parentNode) wall.prepend(cv);
       last = 0; kick();
     },
-    color(rgb) { col = rgb; if (on) { last = 0; kick(); } },
+    color(rgb, light) { col = rgb; pale = !!light; if (on) { last = 0; kick(); } },
   };
 })();
 
