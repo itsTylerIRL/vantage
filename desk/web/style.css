@@ -186,7 +186,7 @@ a:hover { text-decoration: underline; }
 .wb.x:hover { background: var(--bad); color: #fff; }
 .wb .ico { width: 12px; height: 12px; }
 .wbody { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg2); }
-.wbody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+.wbody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; color-scheme: dark; background: Canvas; } /* apps that ask are told dark; ones that don't still get a white page */
 .wbody > .cover { position: absolute; inset: 0; z-index: 2; background: #000; pointer-events: none; transition: opacity .3s; }
 .wbody > .cover.out { opacity: 0; }
 .cover canvas, .busy canvas { position: absolute; inset: 0; width: 100%; height: 100%; animation: fl .4s .1s ease-out backwards; }
@@ -369,6 +369,7 @@ button.dwr:hover > .grow { color: var(--acc); }
 html, body { font-size: 12px; letter-spacing: .01em; }
 #wall canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 body.wall-isoline #wall { background: #000; }
+body.wall-image #wall { background: #000 center / cover no-repeat; }
 body.wall-none #wall, body.framed.wall-isoline #wall { background: transparent; }
 body.wall-none, body.framed.wall-isoline { background: transparent; }
 body.framed.wall-isoline #wall canvas { display: none; }
@@ -491,6 +492,19 @@ table.t tr.on td { background: rgba(var(--acc-rgb), .1); }
 .lt { position: relative; }
 .lt .nb { left: auto; right: calc(50% - 26px); top: 6px; }
 .lt .ud { left: auto; right: calc(50% - 22px); top: 8px; }
+.lt.into .ai { outline: 2px solid var(--acc); outline-offset: 5px; }
+.ai.dirp { grid-template-columns: 16px 16px; gap: 3px; place-content: center; border-radius: 13px; background: rgba(var(--acc-rgb), .07); }
+.ai.dirp .ai { box-shadow: none; }
+#dir { position: absolute; inset: 0; z-index: 8600; display: grid; place-items: center; background: #000a; animation: vfade .14s ease-out; }
+.dbox { width: min(420px, 90%); max-height: 80%; overflow: auto; padding: 14px; border: 1px solid var(--line2); border-radius: 16px; background: var(--glass2); backdrop-filter: blur(18px); box-shadow: 0 30px 90px #000e; }
+.dname { width: 100%; margin-bottom: 10px; padding: 2px 4px; border: 0; outline: 0; background: none; color: var(--text); font: 14px var(--head); letter-spacing: .1em; text-align: center; }
+.dname:focus { background: rgba(var(--acc-rgb), .08); border-radius: 6px; }
+.vcard { display: block; width: 100%; padding: 6px 6px 4px; border: 0; background: none; color: var(--text); font-family: Georgia, "Times New Roman", serif; text-align: left; cursor: pointer; }
+.vcard .vt { display: block; line-height: 1.4; text-wrap: pretty; }
+.vcard .vr { display: block; margin-top: 10px; font-size: 11.5px; font-style: italic; text-align: right; color: var(--acc); opacity: .8; }
+.vcard:hover .vr { opacity: 1; }
+.lt.lift { opacity: 0; }
+.lt.ghost { position: fixed; left: 0; top: 0; z-index: 9900; margin: 0; pointer-events: none; color: var(--text); background: var(--panel2); border-color: var(--acc); box-shadow: 0 14px 40px #000c; }
 #notif { width: 360px; }
 #notif .plist { max-height: min(62vh, 560px); }
 .ng { border-bottom: 1px solid var(--line); }
@@ -856,3 +870,9 @@ body.mobile .ob { min-height: 44px; }
 body.mobile .ob .dt { display: none; }
 body.mobile .mrw { height: 30px; }
 body.mobile button.chip { height: 28px; padding: 0 10px; }
+
+/* alerts */
+.away label { min-height: 22px; }
+.ph.away { height: auto; padding-top: 5px; padding-bottom: 5px; border-top: 1px solid var(--line); border-bottom: 0; }
+.mrow .mq { width: 12px; height: 12px; flex: none; color: var(--faint); }
+.mcount.q { background: none; color: var(--dim); box-shadow: none; }

@@ -39,6 +39,7 @@ const P = {
   logo: '<path d="M3 4 12 21 21 4" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="4" r="2" fill="currentColor"/>',
   search: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20h4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  belloff: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 20h4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 3l18 18" stroke="currentColor" stroke-width="1.8"/>',
   x: '<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2"/>',
   min: '<path d="M5 18h14" stroke="currentColor" stroke-width="2"/>',
   max: '<rect x="5" y="5" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"/>',
@@ -74,6 +75,7 @@ const P = {
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   cloud: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   idcard: '<path d="M3 5h18v14H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="10.5" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 16c0-2 1.3-3 3-3s3 1 3 3M14 10h4M14 14h4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  image: '<path d="M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15.5" cy="9" r="1.5" fill="currentColor"/>',
   edit: '<path d="M5 19l1-4L16 5l3 3L9 18z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   trash: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   up: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.8"/>',
@@ -162,7 +164,7 @@ const SYS = {
   settings: { title: 'Settings', icon: 'gear', w: 720, h: 600 },
 };
 const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
-const WALLS = ['isoline', 'none'];
+const WALLS = ['isoline', 'image', 'none'];
 const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
@@ -231,20 +233,59 @@ function appInfo(key) {
   const d = S.byDesk[key];
   if (!d) return null;
   const k = d.docket || {};
-  return { key, desk: key, title: k.title || key, href: k.href, image: k.image, color: k.color, live: d.zest === 'live', d };
+  return { key, desk: key, title: k.title || key[0].toUpperCase() + key.slice(1), href: k.href, image: k.image, color: k.color, live: d.zest === 'live', d };
 }
+/* an app's picture. dockets give a web address, a path on the ship, or the image itself
+   (data:). with none, or one that won't load, we use the icon its own page declares */
+const ICON = { ok: new Map(), page: new Map() }; // docket image -> url to draw, desk -> promise of one
+function tryImage(src) {
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(src); i.onerror = no; i.src = src; });
+}
+async function loadIcon(src) {
+  await tryImage(src);
+  // embedded ones can be 100 kB: keep one copy and point at it
+  if (src.startsWith('data:')) try { src = URL.createObjectURL(await (await fetch(src)).blob()); } catch { }
+  return src;
+}
+let iconBusy = Promise.resolve();
+function pageIcon(a) {
+  if (ICON.page.has(a.desk)) return ICON.page.get(a.desk);
+  let had = {}; try { had = JSON.parse(localStorage.getItem('vantage-icons')) || {}; } catch { }
+  const h0 = a.d.hash, keep = u => { try { const all = JSON.parse(localStorage.getItem('vantage-icons')) || {}; all[a.desk] = [h0, u]; localStorage.setItem('vantage-icons', JSON.stringify(all)); } catch { } return u; };
+  const look = async () => {
+    const r = await fetch(a.href, { credentials: 'include', headers: { accept: 'text/html' } });
+    if (!r.ok || r.url.includes('/~/login') || !/html/.test(r.headers.get('content-type') || '')) return '';
+    const doc = new DOMParser().parseFromString((await r.text()).slice(0, 400000), 'text/html');
+    const base = new URL((doc.querySelector('base[href]') || { getAttribute: () => '' }).getAttribute('href') || '', r.url), out = [];
+    const size = x => /any/.test(x) ? 512 : parseInt(x) || 0;
+    const man = doc.querySelector('link[rel~="manifest"]');
+    if (man) try { const mu = new URL(man.getAttribute('href'), base), m = await (await fetch(mu, { credentials: 'include' })).json(); for (const x of m.icons || []) out.push([size(x.sizes || '') || 100, new URL(x.src, mu).href]); } catch { }
+    for (const l of doc.querySelectorAll('link[rel~="apple-touch-icon"], link[rel~="icon"]')) { const u = l.getAttribute('href'); if (u) out.push([size(l.getAttribute('sizes') || '') || (/svg/.test(u + l.type) ? 256 : /apple/.test(l.rel) ? 180 : 32), new URL(u, base).href]); }
+    for (const [, u] of out.sort((x, y) => y[0] - x[0]).slice(0, 4)) if (/^(https?:|data:image\/)/.test(u)) try { return await tryImage(u); } catch { }
+    return '';
+  };
+  const p = had[a.desk] && had[a.desk][0] === h0 ? Promise.resolve(had[a.desk][1])
+    : (iconBusy = iconBusy.then(look, look)).then(keep, () => ''); // one app at a time, and once per version
+  ICON.page.set(a.desk, p);
+  return p;
+}
+const pale = c => { const n = parseInt(c, 16); return (n >> 16 & 255) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11 > 165; };
 function appIcon(key, cls = '') {
   const a = appInfo(key);
   if (!a) return h('span', { class: 'ai ' + cls, style: { background: '#333' } }, '?');
   if (a.sys) return h('span', { class: 'ai sys ' + cls }, icon(a.icon));
-  const bg = a.color ? '#' + a.color.padStart(6, '0') : '#26323e';
-  const el = h('span', { class: 'ai ' + cls, style: { backgroundColor: bg } });
-  if (a.image && /^(https:\/\/|\/)/.test(a.image)) {
-    const img = new Image();
-    img.onload = () => { el.style.backgroundImage = `url("${a.image.replace(/"/g, '%22')}")`; el.textContent = ''; };
-    img.src = a.image;
+  const bg = (a.color || '26323e').padStart(6, '0');
+  const el = h('span', { class: 'ai ' + cls, style: { backgroundColor: '#' + bg, color: pale(bg) ? '#10181e' : null } });
+  const put = u => { el.style.backgroundImage = `url("${u.replace(/["\\\n]/g, c => encodeURIComponent(c))}")`; el.textContent = ''; };
+  const src = /^(https:\/\/|\/(?!\/)|data:image\/)/.test(a.image || '') ? a.image : null, had = src && ICON.ok.get(src);
+  if (typeof had === 'string') { put(had); return el; }
+  el.textContent = (a.title || a.desk || '?').slice(0, 1).toUpperCase();
+  const other = () => { if (a.live && isLocal(a.href)) pageIcon(a).then(u => { if (u) put(u); }); };
+  if (!src) other();
+  else {
+    if (!had) { const pr = loadIcon(src); ICON.ok.set(src, pr); pr.then(u => ICON.ok.set(src, u), () => { }); }
+    ICON.ok.get(src).then(put, other);
   }
-  el.textContent = (a.title || '?').slice(0, 1).toUpperCase();
   return el;
 }
 const launchable = d => d.zest === 'live' && d.docket && d.docket.href && d.desk !== 'vantage';
@@ -304,6 +345,7 @@ async function syncLayout() {
     S.L.devices = Object.assign({}, r.devices, { [DEVKEY]: mine });
     S.L.prefs = Object.assign(defLayout().prefs, r.prefs || {});
     applyPrefs(); renderWidgets(); renderTasks(); renderTray();
+    const apps = () => { if (!held('apps', apps)) redrawApps(); }; apps();
   } catch { }
 }
 async function loadVitals() {
@@ -345,17 +387,11 @@ function unreadBy() {
 const yarnPlain = y => (y.con || []).map(c => typeof c === 'string' ? c : c.ship || c.emph || '').join('');
 function notify(y) {
   const desk = yarnDesk(y), p = S.L.prefs;
-  if (desk === 'groups' && typeof lastHarkGroups !== 'undefined') lastHarkGroups = Date.now();
   if (!isMuted(desk)) feedAdd(yarnPlain(y), 'note');
   if (p.dnd || isMuted(desk)) return;
   richToast(S.byDesk[desk] ? desk : 'sys:monitor', yarnText(y), () => openYarn(y), null, 7000);
-  if (p.sysnote && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
-    const a = appInfo(desk);
-    try {
-      const n = new Notification(a ? a.title : 'Urbit', { body: yarnPlain(y), icon: (a && a.image) || BASE + '/icon-192.png', tag: y.id });
-      n.onclick = () => { window.focus(); openYarn(y); n.close(); };
-    } catch { }
-  }
+  const a = appInfo(desk);
+  sysNote(a ? a.title : 'Urbit', yarnPlain(y), y.id, a && a.image, () => openYarn(y));
 }
 async function sawRope(y) {
   S.hark.yarns = S.hark.yarns.filter(x => !(x.rope && y.rope && x.rope.desk === y.rope.desk && x.rope.thread === y.rope.thread));
@@ -510,7 +546,9 @@ function richToast(key, body, onGo, goLabel, ms = 6000) {
     goLabel ? h('span', { class: 'go' }, goLabel) : null,
     h('button', { class: 'x', title: 'Dismiss', onclick: close }, icon('x')));
   box.append(t);
-  let tm = setTimeout(close, ms);
+  let tm = 0;
+  const arm = () => { if (document.hidden) document.addEventListener('visibilitychange', arm, { once: true }); else tm = setTimeout(close, ms); }; // nobody's looking: wait until they are
+  arm();
   t.onmouseenter = () => clearTimeout(tm); t.onmouseleave = () => { tm = setTimeout(close, 2500); };
 }
 function toast(msg, kind = '') {
@@ -1082,20 +1120,13 @@ function notifPanel(btn) {
         ys.slice(0, 12).map(y => yarnRow(y, true)),
         ys.length > 12 ? h('div', { class: 'faint mono', style: { padding: '2px 10px 6px', fontSize: '10px' } }, `+${ys.length - 12} more`) : null));
     }
-    const sysOk = 'Notification' in window;
     clear(el,
       h('div', { class: 'ph' }, h('span', { class: 'lbl grow' }, 'Notifications'), h('span', { class: 'badge z' }, S.hark.n),
         h('button', { class: 'btn' + (p.dnd ? ' pri' : ''), title: 'Do not disturb: no banners', onclick: () => { p.dnd = !p.dnd; saveLayout(); renderTray(); draw(); } }, icon('moon'), 'DND'),
         h('button', { class: 'btn', onclick: markRead, disabled: !S.hark.n }, 'Clear all')),
       list,
-      sysOk ? h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } },
-        h('label', { class: 'grow row dim', style: { cursor: 'pointer', gap: '6px' } }, h('input', {
-          type: 'checkbox', checked: p.sysnote && Notification.permission === 'granted', onchange: async e => {
-            if (e.target.checked && Notification.permission !== 'granted') { const r = await Notification.requestPermission(); if (r !== 'granted') { toast('Blocked by the browser', 'bad'); e.target.checked = false; return; } }
-            p.sysnote = e.target.checked; saveLayout();
-          }
-        }), 'System notifications when away'),
-        h('span', { class: 'dot ' + (CH.live ? 'ok' : 'warn'), title: CH.live ? 'Live' : 'Polling' })) : null);
+      h('div', { class: 'ph away' }, h('div', { class: 'grow dim' }, awayToggles(draw)),
+        h('span', { class: 'dot ' + (CH.live ? 'ok' : 'warn'), title: CH.live ? 'Live' : 'Polling' })));
   };
   const el = h('div', { class: 'pop', id: 'notif' });
   draw();
@@ -1154,7 +1185,7 @@ function ccPanel(btn) {
       ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; applyPrefs(); saveLayout(); ccPanel(btn); } })),
       h('input', { type: 'color', value: p.accent, title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: () => saveLayout() })),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Wall'),
-      h('div', { class: 'seg grow' }, WALLS.map(wl => h('button', { class: p.wall === wl ? 'on' : '', onclick: () => { p.wall = wl; applyPrefs(); saveLayout(); ccPanel(btn); } }, wl)))),
+      h('div', { class: 'seg grow' }, WALLS.map(wl => h('button', { class: p.wall === wl ? 'on' : '', onclick: () => { setWall(wl); ccPanel(btn); } }, wl)))),
     tile('moon', 'Do not disturb', 'dnd'),
     tile('bolt', 'Outside data', 'net'),
     h('div', { class: 'cct', onclick: () => { closePop(); widgetMenu(innerWidth / 2 - 100, 80); } }, icon('plus'), 'Add widget'),
@@ -1222,6 +1253,8 @@ function applyPrefs() {
   WALLS.forEach(w => b.classList.remove('wall-' + w));
   const wall = WALLS.includes(p.wall) ? p.wall : 'isoline';
   b.classList.add('wall-' + wall);
+  const pic = wall === 'image' && (p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100;
+  $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
   WALL.run(wall === 'isoline' && !FRAMED, p.motion !== false);
   $('#widgets').style.display = p.widgets ? '' : 'none';
   renderTray();
@@ -1246,11 +1279,182 @@ function spark(vals, w = 120, hh = 24, color) {
 /* ================= launcher ================= */
 let LAUNCH = null;
 function launchItems() {
-  const sys = Object.keys(SYS).map(k => appInfo('sys:' + k));
-  const apps = S.desks.filter(launchable).map(d => appInfo(d.desk));
+  // the user's order first, anything new after it. the phone's home page shares it
+  const hp = homePref(), sorted = (as, ks) => { const at = a => { const i = ks.indexOf(a.key); return i < 0 ? 1e6 : i; }; return as.sort((a, b) => at(a) - at(b)); };
+  const sys = sorted(Object.keys(SYS).map(k => appInfo('sys:' + k)), hp.system);
+  const apps = sorted(S.desks.filter(launchable).map(d => appInfo(d.desk)), hp.apps);
   // hidden apps stay findable by search
   const off = S.desks.filter(d => d.docket && d.zest !== 'live').map(d => appInfo(d.desk));
   return { sys, apps, off };
+}
+const redrawApps = () => { if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobile(); if (DIR) DIR.draw(); };
+/* folders: 'dir:<id>' in a section's order, and hp.dirs[id] = { sec, name, keys }.
+   → the section's tiles, with foldered apps tucked away */
+function withDirs(sec, as) {
+  const hp = homePref(), by = new Map(as.map(a => [a.key, a])), hid = new Set(), at = k => { const i = hp[sec].indexOf(k); return i < 0 ? 1e6 : i; };
+  const ds = Object.entries(hp.dirs).filter(([, d]) => d.sec === sec).map(([id, d]) => ({ key: 'dir:' + id, dir: id, sec, title: d.name, apps: d.keys.map(k => by.get(k)).filter(Boolean) })).filter(d => d.apps.length);
+  ds.forEach(d => d.apps.forEach(a => hid.add(a.key)));
+  return [...as.filter(a => !hid.has(a.key)), ...ds].sort((a, b) => at(a.key) - at(b.key));
+}
+const secApps = sec => { const l = launchItems(); return sec === 'apps' ? l.apps : l.sys; };
+function settle(sec) { const hp = homePref(); hp[sec] = [...new Set([...hp[sec], ...withDirs(sec, secApps(sec)).map(a => a.key)])]; return hp; } // every tile gets a written-down place
+function intoDir(sec, key, onto) {
+  const hp = settle(sec), o = hp[sec];
+  if (onto.startsWith('dir:')) hp.dirs[onto.slice(4)].keys.push(key);
+  else {
+    const id = rid(); hp.dirs[id] = { sec, name: 'Folder', keys: [onto, key] };
+    o[o.indexOf(onto)] = 'dir:' + id;
+  }
+  hp[sec] = o.filter(k => k !== key && k !== onto || k === onto && k.startsWith('dir:'));
+  saveLayout(); redrawApps();
+}
+function outOfDir(id, ...keys) { // back next to the folder; a folder of one is no folder
+  const d = homePref().dirs[id]; if (!d) return;
+  const hp = settle(d.sec), o = hp[d.sec].filter(k => !d.keys.includes(k)), at = o.indexOf('dir:' + id);
+  d.keys = d.keys.filter(k => !keys.includes(k));
+  if (d.keys.length < 2) { keys = [...d.keys, ...keys]; delete hp.dirs[id]; o.splice(at, 1, ...keys); if (DIR && DIR.id === id) closeDir(); }
+  else o.splice(at + 1, 0, ...keys);
+  hp[d.sec] = o; saveLayout(); redrawApps();
+}
+let DIR = null;
+function closeDir() { if (DIR) { DIR.el.remove(); DIR = null; } }
+function openDir(id, name) {
+  closeDir(); closePop();
+  const inp = h('input', { class: 'dname', spellcheck: 'false', maxLength: 40, onchange: () => { const d = homePref().dirs[id]; if (d) { d.name = inp.value.trim() || 'Folder'; saveLayout(); redrawApps(); } }, onkeydown: e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { inp.blur(); if (e.key === 'Escape') closeDir(); } } });
+  const grid = h('div', { class: 'lgrid', 'data-dir': id }), box = h('div', { class: 'dbox' }, inp, grid);
+  const el = h('div', { id: 'dir', onclick: e => { if (e.target === el) closeDir(); } }, box);
+  const draw = () => {
+    const d = homePref().dirs[id]; if (!d) return closeDir();
+    if (document.activeElement !== inp) inp.value = d.name;
+    const t = withDirs(d.sec, secApps(d.sec).filter(a => !S.L.prefs.hidden.includes(a.desk))).find(x => x.dir === id);
+    if (!t) return closeDir();
+    clear(grid, t.apps.map(a => h('button', { class: 'lt', title: a.title, 'data-k': a.key, onclick: () => openApp(a.key), oncontextmenu: e => { e.preventDefault(); tileMenu(a, e.clientX, e.clientY, id); } }, appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title), badge(a))));
+  };
+  DIR = { id, el, draw };
+  $('#work').append(el); draw(); sortable(box);
+  if (name) { inp.focus(); inp.select(); }
+}
+const badge = a => { const n = UNREAD[a.key]; return n ? h('span', { class: 'nb' }, n > 99 ? '99+' : n) : a.desk && isUpdated(a.desk) ? h('span', { class: 'ud', title: 'Updated' }) : null; };
+function dirTile(d, act) {
+  const n = d.apps.reduce((t, a) => t + (UNREAD[a.key] || 0), 0);
+  return h('button', { class: 'lt', title: d.title, 'data-k': d.key, onclick: act || (() => openDir(d.dir)),
+    oncontextmenu: e => { e.preventDefault(); if (HOME.edit) return; menu(e.clientX, e.clientY, [{ head: d.title }, { label: 'Open', on: () => openDir(d.dir) }, { label: 'Rename', icon: 'edit', on: () => openDir(d.dir, true) }, { label: 'Ungroup', icon: 'x', on: () => outOfDir(d.dir, ...homePref().dirs[d.dir].keys) }]); } },
+    h('span', { class: 'ai big dirp' }, d.apps.slice(0, 4).map(a => appIcon(a.key, 'sm'))), h('span', { class: 'n' }, d.title), n ? h('span', { class: 'nb' }, n > 99 ? '99+' : n) : null);
+}
+/* keys: the tiles on screen in their new order. ones not on screen (hidden, suspended) keep their place */
+function saveOrder(sec, keys) {
+  const hp = homePref(), on = new Set(keys), all = withDirs(sec, secApps(sec)).map(a => a.key);
+  let i = 0;
+  hp[sec] = [...new Set([...hp[sec], ...all])].map(k => on.has(k) ? keys[i++] : k);
+  saveLayout(); redrawApps();
+}
+function resetOrder(...secs) {
+  const hp = homePref(), was = secs.map(k => hp[k]);
+  if (!was.some(o => o.length)) return;
+  const put = f => { const p = homePref(); secs.forEach((k, i) => { p[k] = f(i); }); saveLayout(); redrawApps(); };
+  put(i => Object.keys(hp.dirs).filter(id => hp.dirs[id].sec === secs[i]).map(id => 'dir:' + id)); // folders first
+  richToast('sys:settings', 'Back to the default order', () => put(i => was[i]), 'Undo');
+}
+/* drag tiles to reorder them, inside their own .lgrid[data-sec]. rest one between others and
+   they make room; drop it right on another and they share a folder; drop it outside an open
+   folder (.lgrid[data-dir]) and it leaves. a mouse just drags; a finger
+   holds first (which opens the tile's menu), then moves, so a plain swipe still scrolls.
+   tiles move by css order: the one under the finger must stay in the document */
+let dropBack = null; // while a tile is in the air: puts it back
+function sortable(root) {
+  let P = null;
+  const still = () => !S.L.prefs.motion || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pos = t => [t.offsetLeft - P.grid.offsetLeft, t.offsetTop - P.grid.offsetTop];
+  const start = () => {
+    closePop();
+    const r = P.el.getBoundingClientRect();
+    dropBack = () => end(false);
+    P.on = true; P.dx = P.x - r.left; P.dy = P.y - r.top; P.w = r.width; P.ht = r.height; P.next = -1; P.into = null;
+    P.was = [...P.grid.children]; P.now = [...P.was];
+    P.ghost = P.el.cloneNode(true); P.ghost.classList.add('ghost');
+    Object.assign(P.ghost.style, { width: r.width + 'px', height: r.height + 'px' });
+    document.body.append(P.ghost); P.el.classList.add('lift'); document.body.classList.add('drag-on');
+    clearTimeout(HOLD.t); HOLD.on = true; // nothing redraws until the drop
+    const roll = () => {
+      if (!P || !P.on) return;
+      const b = root.getBoundingClientRect(), v = P.cy < b.top + 40 ? -7 : P.cy > b.bottom - 40 ? 7 : 0, at = root.scrollTop;
+      if (v) { root.scrollTop += v; if (root.scrollTop !== at) step(); }
+      P.raf = requestAnimationFrame(roll);
+    };
+    P.raf = requestAnimationFrame(roll);
+  };
+  const step = () => {
+    P.ghost.style.transform = `translate(${P.cx - P.dx}px, ${P.cy - P.dy}px) scale(1.08)`;
+    // where the tile's middle is, not the finger's
+    const g = P.grid.getBoundingClientRect(), x = P.cx - P.dx + P.w / 2 - g.left, y = P.cy - P.dy + P.ht / 2 - g.top, dir = P.grid.dataset.dir;
+    aim(null); clearTimeout(P.wait); P.next = -1;
+    P.out = !!dir && !inside(P.cx, P.cy, root);
+    if (P.out) return;
+    if (x < -40 || y < -40 || x > g.width + 40 || y > g.height + 40) return;
+    const old = P.now.map(pos);
+    let best = 0, bd = Infinity;
+    P.now.forEach((t, i) => { const d = Math.hypot(old[i][0] + t.offsetWidth / 2 - x, old[i][1] + t.offsetHeight / 2 - y); if (d < bd) { bd = d; best = i; } });
+    if (P.now[best] === P.el) return;
+    if (!dir && bd < 20 && !P.el.dataset.k.startsWith('dir:')) return aim(P.now[best]);
+    P.next = best; P.wait = setTimeout(() => { if (P && P.on) shift(); }, 260);
+  };
+  const inside = (x, y, e) => { const b = e.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
+  const aim = t => { if (P.into === t) return; if (P.into) P.into.classList.remove('into'); P.into = t; if (t) t.classList.add('into'); };
+  const shift = () => {
+    const best = P.next; P.next = -1;
+    if (best < 0) return;
+    const old = P.now.map(pos), from = P.now.indexOf(P.el);
+    const before = new Map(P.now.map((t, i) => [t, old[i]]));
+    P.now.splice(best, 0, P.now.splice(from, 1)[0]);
+    P.now.forEach((t, i) => { t.style.order = i; });
+    if (!still()) for (const t of P.now) {
+      const [ox, oy] = before.get(t), [nx, ny] = pos(t);
+      if (t !== P.el && (ox !== nx || oy !== ny)) t.animate([{ transform: `translate(${ox - nx}px, ${oy - ny}px)` }, { transform: 'none' }], { duration: 150, easing: 'ease-out' });
+    }
+  };
+  const end = keep => {
+    if (P.on) { clearTimeout(P.wait); if (keep) shift(); }
+    const p = P, into = p.into; if (into) aim(null);
+    P = null;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
+    if (!p.on) return;
+    dropBack = null;
+    cancelAnimationFrame(p.raf); p.ghost.remove(); p.el.classList.remove('lift'); document.body.classList.remove('drag-on');
+    p.was.forEach(t => { t.style.order = ''; });
+    LP.eat = true; setTimeout(() => { LP.eat = false; }, 60); // the click that ends a drag opens nothing
+    const { sec, dir } = p.grid.dataset, k = p.el.dataset.k;
+    if (!keep || !p.el.isConnected);
+    else if (into) intoDir(sec, k, into.dataset.k);
+    else if (p.out) outOfDir(dir, k);
+    else if (p.now.some((t, i) => t !== p.was[i])) {
+      const ks = p.now.map(t => t.dataset.k);
+      if (!dir) saveOrder(sec, ks);
+      else { const d = homePref().dirs[dir], on = new Set(ks); let i = 0; d.keys = d.keys.map(x => on.has(x) ? ks[i++] : x); saveLayout(); redrawApps(); }
+    }
+    letGo();
+  };
+  const move = e => {
+    if (e.pointerId !== P.id) return;
+    if (!P.el.isConnected || (!P.touch && !e.buttons)) return end(false);
+    const far = Math.hypot(e.clientX - P.x, e.clientY - P.y);
+    if (!P.on) {
+      if (P.touch && !LP.eat) { if (far > 10) end(false); return; } // a scroll
+      if (far < (P.touch ? 10 : 5)) return;
+      start();
+    }
+    P.cx = e.clientX; P.cy = e.clientY; step();
+  };
+  const up = e => { if (e.pointerId === P.id) end(true); };
+  const cancel = e => { if (e.pointerId === P.id) end(false); };
+  root.addEventListener('pointerdown', e => {
+    if (P || !e.isPrimary || e.button) return;
+    const el = e.target.closest('.lt[data-k]');
+    if (!el || (el.parentElement.children.length < 2 && !el.parentElement.dataset.dir)) return;
+    P = { el, grid: el.parentElement, id: e.pointerId, touch: e.pointerType === 'touch', x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
+  });
+  // once held, the finger moves the tile and not the page
+  root.addEventListener('touchmove', e => { if (P && (P.on || LP.eat) && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 function toggleList(key, v) {
   const p = S.L.prefs; p[key] = p[key].includes(v) ? p[key].filter(x => x !== v) : [...p[key], v]; saveLayout(); if (inMobile()) renderMobile();
@@ -1270,13 +1474,13 @@ function openLauncher() {
     const { sys, apps, off } = launchItems();
     const hid = a => a.desk && S.L.prefs.hidden.includes(a.desk);
     const match = a => q ? a.title.toLowerCase().includes(q) || (a.desk || a.sys).includes(q) : !hid(a);
-    const tile = a => {
+    const tile = (a, sec) => {
       const t = h('button', {
-        class: 'lt' + (a.d && !a.live ? ' off' : ''), title: a.title,
+        class: 'lt' + (a.d && !a.live ? ' off' : ''), title: a.title, 'data-k': sec && !q ? a.key : null,
         onclick: () => openApp(a.key),
         oncontextmenu: e => { e.preventDefault(); tileMenu(a, e.clientX, e.clientY); },
       }, appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title), a.desk ? h('span', { class: 'd' }, '%' + a.desk) : null,
-        UNREAD[a.key] ? h('span', { class: 'nb' }, UNREAD[a.key]) : a.desk && isUpdated(a.desk) ? h('span', { class: 'ud', title: 'Updated' }) : null);
+        badge(a));
       LAUNCH.flat.push({ el: t, go: () => openApp(a.key) });
       return t;
     };
@@ -1290,11 +1494,12 @@ function openLauncher() {
     }
     if (!q && S.L.recent.length) {
       const rec = S.L.recent.map(appInfo).filter(a => a && (a.sys || launchable(a.d))).slice(0, 8);
-      if (rec.length) body.append(h('div', { class: 'lsec lbl' }, 'Recent'), h('div', { class: 'lgrid' }, rec.map(tile)));
+      if (rec.length) body.append(h('div', { class: 'lsec lbl' }, 'Recent'), h('div', { class: 'lgrid' }, rec.map(a => tile(a))));
     }
+    const grid = (as, sec) => q ? as.map(a => tile(a)) : withDirs(sec, as).map(a => { if (!a.dir) return tile(a, sec); const t = dirTile(a); LAUNCH.flat.push({ el: t, go: () => openDir(a.dir) }); return t; });
     const A = apps.filter(match), Y = sys.filter(match), O = off.filter(match);
-    if (A.length) body.append(h('div', { class: 'lsec lbl' }, 'Apps'), h('div', { class: 'lgrid' }, A.map(tile)));
-    if (Y.length) body.append(h('div', { class: 'lsec lbl' }, 'System'), h('div', { class: 'lgrid' }, Y.map(tile)));
+    if (A.length) body.append(h('div', { class: 'lsec lbl' }, 'Apps'), h('div', { class: 'lgrid', 'data-sec': 'apps' }, grid(A, 'apps')));
+    if (Y.length) body.append(h('div', { class: 'lsec lbl' }, 'System'), h('div', { class: 'lgrid', 'data-sec': 'system' }, grid(Y, 'system')));
     if (O.length) body.append(h('div', { class: 'lsec lbl' }, 'Suspended'), h('div', { class: 'lgrid' }, O.map(a => {
       const t = tile(a); t.onclick = () => inspect(a.desk); return t;
     })));
@@ -1304,7 +1509,7 @@ function openLauncher() {
     LAUNCH.sel = clamp(LAUNCH.sel, 0, LAUNCH.flat.length - 1);
     LAUNCH.flat.forEach((f, i) => f.el.classList.toggle('sel', i === LAUNCH.sel && !!q));
   };
-  LAUNCH.draw = draw;
+  LAUNCH.draw = draw; sortable(body);
   inp.addEventListener('input', () => { LAUNCH.sel = 0; draw(); });
   inp.addEventListener('keydown', e => {
     if (!LAUNCH) return; // Escape already closed it
@@ -1320,11 +1525,12 @@ function openLauncher() {
   else setTimeout(() => inp.focus());
 }
 function closeLauncher() {
+  closeDir();
   if (!LAUNCH) return;
   LAUNCH.el.remove(); LAUNCH.scrim.remove(); LAUNCH = null;
   const s = $('#start'); if (s) s.classList.remove('on');
 }
-function tileMenu(a, x, y) {
+function tileMenu(a, x, y, dir) {
   menu(x, y, [
     { head: a.title },
     { label: 'Open', on: () => openApp(a.key) },
@@ -1334,13 +1540,14 @@ function tileMenu(a, x, y) {
     { label: isPinned(a.key) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => { togglePin(a.key); LAUNCH && LAUNCH.draw(); } },
     a.desk && isUpdated(a.desk) ? { label: 'What changed', icon: 'bolt', on: () => { closeLauncher(); markSeen(a.desk); whatChanged(a.desk); } } : null,
     a.desk ? { label: S.L.prefs.hidden.includes(a.desk) ? 'Show in launcher' : 'Hide from launcher', icon: 'eyeoff', on: () => { toggleList('hidden', a.desk); LAUNCH && LAUNCH.draw(); } } : null,
+    dir ? { label: 'Take out of folder', icon: 'up', on: () => outOfDir(dir, a.key) } : homePref()[a.sys ? 'system' : 'apps'].length ? { label: a.sys ? 'Default order' : 'Sort A–Z', icon: 'grid', on: () => resetOrder(a.sys ? 'system' : 'apps') } : null,
     { label: (S.L.prefs.autostart.includes(a.key) ? '✓ ' : '') + 'Open at login', icon: 'power', on: () => toggleList('autostart', a.key) },
   ]);
 }
 function globalKeys(e) {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); openLauncher(); return; }
-  if (e.key === 'Escape') { if (popEl) closePop(); else if (LAUNCH) closeLauncher(); return; }
+  if (e.key === 'Escape') { if (dropBack) dropBack(); else if (popEl) closePop(); else if (DIR) closeDir(); else if (LAUNCH) closeLauncher(); return; }
   if (e.altKey && e.shiftKey && WM.focus) {
     const w = WM.focus, m = { arrowleft: 'l', arrowright: 'r', arrowup: 'max', arrowdown: 'normal' }[k];
     if (m) { e.preventDefault(); snapTo(w, m); }
@@ -1428,6 +1635,16 @@ const WIDGETS = {
         h('div', { class: 'faint mono', style: { fontSize: '9px', marginTop: '4px' } }, loc.name + ' · open-meteo'));
     },
     menu: () => [{ label: 'Change location', icon: 'gear', on: () => openSys('settings', { sec: 'weather' }) }],
+  },
+  // ~paldev's %verse draws today's verse on a cream card: same words, our colours
+  verse: {
+    title: 'Verse', w: 270, on: ['verse'], desk: 'verse',
+    render(b) {
+      const v = S.verse; loadVerse();
+      if (!v || !v.text) return add(b, h('div', { class: 'empty', style: { padding: '12px' } }, v ? 'Unavailable' : 'Loading'));
+      add(b, h('button', { class: 'vcard', title: 'Commentary', onclick: () => window.open('/verse/study', '_blank', 'noopener') },
+        h('span', { class: 'vt', style: { fontSize: v.text.length < 120 ? '17px' : v.text.length < 180 ? '15px' : v.text.length < 300 ? '13.5px' : '12px' } }, v.text), h('span', { class: 'vr' }, v.ref)));
+    },
   },
   notes: {
     title: 'Note', w: 280,
@@ -1531,7 +1748,7 @@ function dataWidget(desk, d, again) {
 }
 /* everything that can be added: ours, then each app's */
 function widgetChoices() {
-  const own = Object.entries(WIDGETS).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), has: hasW(k) && k !== 'notes', on: () => addWidget(k) }));
+  const own = Object.entries(WIDGETS).filter(([, T]) => !T.desk || (S.byDesk[T.desk] && S.byDesk[T.desk].zest === 'live')).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), has: hasW(k) && k !== 'notes', on: () => addWidget(k) }));
   const theirs = Object.entries(S.widgets || {}).flatMap(([desk, ws]) => ws.map(x => ({ desk, label: x.title, has: S.L.widgets.some(w => w.type === 'app' && w.desk === desk && w.wid === x.id), on: () => addWidget('app', { desk, wid: x.id, name: x.title }) })));
   return { own, theirs };
 }
@@ -1629,7 +1846,20 @@ async function loadWeather(force) {
   } catch { S.weather = false; }
   emit('weather');
 }
-function needData() { loadCrypto(); loadWeather(); }
+let verseAt = 0;
+async function loadVerse() { // it changes at midnight UTC
+  const day = Math.floor(Date.now() / 864e5);
+  if (!hasW('verse') || !(S.byDesk.verse && S.byDesk.verse.zest === 'live') || (S.verse && S.verse.day === day) || Date.now() - verseAt < 50e3) return;
+  verseAt = Date.now();
+  try {
+    const r = await fetch('/verse/verse', { credentials: 'include' });
+    if (!r.ok || !/svg/.test(r.headers.get('content-type') || '')) throw 0;
+    const t = [...new DOMParser().parseFromString(await r.text(), 'image/svg+xml').querySelectorAll('foreignObject')].map(x => x.textContent.replace(/\s+/g, ' ').trim());
+    S.verse = { day, text: t[0], ref: t[1] || '' };
+  } catch { if (!S.verse || !S.verse.text) S.verse = { text: '' }; }
+  emit('verse');
+}
+function needData() { loadCrypto(); loadWeather(); loadVerse(); }
 
 /* desktop context menu */
 function deskMenu(e) {
@@ -1642,7 +1872,7 @@ function deskMenu(e) {
     { label: inMobile() ? 'Home' : 'Show desktop', icon: 'home', on: showDesktop },
     '-',
     { head: 'Wallpaper' },
-    ...WALLS.map(w => ({ label: w[0].toUpperCase() + w.slice(1), on: () => { S.L.prefs.wall = w; applyPrefs(); saveLayout(); } })),
+    ...WALLS.map(w => ({ label: w[0].toUpperCase() + w.slice(1), on: () => setWall(w) })),
     '-',
     { label: 'Settings', icon: 'gear', on: () => openSys('settings') },
   ]);
@@ -2127,7 +2357,9 @@ VIEWS.settings = (root, w) => {
       h('div', { class: 'lbl sec', id: 'set-look' }, 'Appearance'),
       kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; commit(); } })),
         h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }))),
-      kvf('Wallpaper', seg('wall', WALLS.map(x => [x, x]))),
+      kvf('Wallpaper', h('div', { class: 'seg', style: { width: '380px' } }, WALLS.map(x => h('button', { class: p.wall === x ? 'on' : '', onclick: () => setWall(x) }, x)))),
+      p.wall === 'image' ? kvf('Picture', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('button', { class: 'btn', onclick: pickWall }, icon('up'), 'Choose'), h('button', { class: 'btn', onclick: () => openSys('storage') }, icon('cloud'), 'Storage'),
+        h('input', { type: 'range', title: 'Darken', min: 0, max: 90, value: p.wallDim === undefined ? 45 : p.wallDim, style: { width: '140px' }, oninput: e => { p.wallDim = +e.target.value; applyPrefs(); }, onchange: () => saveLayout() }))) : null,
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
       kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),
       kvf('Units', seg('units', [['f', '°F · mph'], ['c', '°C · km/h']])),
@@ -2151,13 +2383,8 @@ VIEWS.settings = (root, w) => {
 
       h('div', { class: 'lbl sec', id: 'set-notifs' }, 'Notifications'),
       kvf('Banners', h('span', { class: 'row', style: { gap: '16px' } }, toggle('dnd', 'Do not disturb'))),
-      'Notification' in window ? kvf('System', h('span', { class: 'row', style: { gap: '10px' } },
-        h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', {
-          type: 'checkbox', checked: p.sysnote && Notification.permission === 'granted', onchange: async e => {
-            if (e.target.checked && Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') { toast('Blocked by the browser', 'bad'); e.target.checked = false; return; }
-            p.sysnote = e.target.checked; commit();
-          }
-        }), 'Show system notifications when Vantage is in the background'))) : null,
+      kvf('Alerts', h('div', { class: 'away' }, awayToggles(() => draw()), PUSH.id ? h('button', { class: 'btn', onclick: () => PUSH.test().then(() => toast('Sent. It shows once Vantage isn’t in front', 'ok'), e => toast('Failed: ' + e.message, 'bad')) }, 'Test') : null)),
+      PUSH.able ? h('div', { class: 'faint hint' }, 'When closed: your ship pings this browser’s maker (Google, Apple, Mozilla or Microsoft), and this device then reads the message from your ship. The ping has nothing in it, but they can see when it was sent.') : null,
       kvf('Muted', p.muted.length ? h('span', { class: 'row', style: { flexWrap: 'wrap' } }, p.muted.map(d => h('button', { class: 'btn', title: 'Unmute', onclick: () => { p.muted = p.muted.filter(x => x !== d); commit(); renderTray(); } }, (appInfo(d) || {}).title || d || 'System', icon('x'))))
         : h('span', { class: 'dim' }, 'None · mute an app from the bell')),
       kvf('Live', h('span', { class: 'row' }, h('span', { class: 'dot ' + (CH.live ? 'ok' : 'warn') }), h('span', { class: 'dim' }, CH.live ? 'Connected: notifications and app changes arrive as they happen' : 'Polling every 20s'))),
@@ -2207,8 +2434,8 @@ VIEWS.settings = (root, w) => {
   };
   w.onOpts = o => { w.opts = o; draw(true); };
   draw(true);
-  const off = on('desks', () => draw());
-  return off;
+  const offs = [on('desks', () => draw()), on('wall', () => draw())];
+  return () => offs.forEach(f => f());
 };
 
 /* ================= mobile ================= */
@@ -2219,7 +2446,9 @@ function goHome() { closePop(); closeLauncher(); focusWin(null); saveLayout(); }
 const SECTIONS = { apps: 'Apps', system: 'System', widgets: 'Widgets' };
 const HOME = { edit: false, pick: null, els: null };
 function homePref() {
-  const p = S.L.prefs, hp = p.home = Object.assign({ order: [], off: [], apps: [], system: [] }, p.home);
+  const p = S.L.prefs, hp = p.home = p.home || {}; // the same object every time: callers write to it
+  for (const k of ['order', 'off', 'apps', 'system']) hp[k] = hp[k] || [];
+  hp.dirs = hp.dirs || {};
   hp.order = [...new Set([...hp.order.filter(k => SECTIONS[k]), ...Object.keys(SECTIONS)])];
   return hp;
 }
@@ -2237,7 +2466,7 @@ function renderMobile(rebuild) {
   if (anyOpen && HOME.edit) { HOME.edit = false; HOME.pick = null; document.body.classList.remove('hedit'); }
   m.style.display = anyOpen ? 'none' : '';
   if (!HOME.els) {
-    HOME.els = Object.fromEntries(Object.keys(SECTIONS).map(k => [k, h('div', { class: 'hsec', 'data-s': k }, h('div', { class: 'hh' }), h('div', { class: k === 'widgets' ? 'mw' : 'lgrid' }))]));
+    HOME.els = Object.fromEntries(Object.keys(SECTIONS).map(k => [k, h('div', { class: 'hsec', 'data-s': k }, h('div', { class: 'hh' }), h('div', { class: k === 'widgets' ? 'mw' : 'lgrid', 'data-sec': k }))]));
     HOME.bar = h('div', { class: 'hbar' });
     m.append(HOME.bar);
     rebuild = true;
@@ -2251,25 +2480,25 @@ function renderMobile(rebuild) {
   if (anyOpen) return;
   const top = m.scrollTop, list = launchItems();
   const save = () => { saveLayout(); renderMobile(); };
-  // the user's order first, anything new after it
-  const sorted = (as, ks) => { const at = a => { const i = ks.indexOf(a.key); return i < 0 ? 1e6 : i; }; return [...as].sort((a, b) => at(a) - at(b)); };
-  const items = { apps: sorted(list.apps.filter(a => !S.L.prefs.hidden.includes(a.desk)), hp.apps), system: sorted(list.sys, hp.system) };
+  const items = { apps: withDirs('apps', list.apps.filter(a => !S.L.prefs.hidden.includes(a.desk))), system: withDirs('system', list.sys) };
   const tap = (sec, a) => { // editing: pick one up, then tap where it goes
     if (!HOME.pick || HOME.pick.sec !== sec) HOME.pick = { sec, key: a.key };
     else if (HOME.pick.key === a.key) HOME.pick = null;
     else {
       const ks = items[sec].map(x => x.key), to = ks.indexOf(a.key), from = ks.indexOf(HOME.pick.key);
       if (from >= 0) ks.splice(to, 0, ks.splice(from, 1)[0]);
-      hp[sec] = ks; HOME.pick = null; return save();
+      HOME.pick = null; return saveOrder(sec, ks);
     }
     renderMobile();
   };
-  const tile = (sec, a) => h('button', { class: 'lt' + (HOME.pick && HOME.pick.key === a.key ? ' sel' : ''), onclick: () => HOME.edit ? tap(sec, a) : openApp(a.key), oncontextmenu: e => { e.preventDefault(); if (!HOME.edit) tileMenu(a, e.clientX, e.clientY); } },
-    appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title),
-    UNREAD[a.key] ? h('span', { class: 'nb' }, UNREAD[a.key] > 99 ? '99+' : UNREAD[a.key]) : a.desk && isUpdated(a.desk) ? h('span', { class: 'ud' }) : null);
+  const tile = (sec, a) => {
+    if (a.dir) { const t = dirTile(a, HOME.edit ? () => tap(sec, a) : null); t.classList.toggle('sel', !!HOME.pick && HOME.pick.key === a.key); return t; }
+    return h('button', { class: 'lt' + (HOME.pick && HOME.pick.key === a.key ? ' sel' : ''), 'data-k': a.key, onclick: () => HOME.edit ? tap(sec, a) : openApp(a.key), oncontextmenu: e => { e.preventDefault(); if (!HOME.edit) tileMenu(a, e.clientX, e.clientY); } },
+      appIcon(a.key, 'big'), h('span', { class: 'n' }, a.title), badge(a));
+  };
   const shift = (k, n) => { const o = hp.order, i = o.indexOf(k); o.splice(i + n, 0, o.splice(i, 1)[0]); save(); };
-  clear(HOME.bar, HOME.edit ? [h('span', { class: 'grow dim' }, HOME.pick ? 'Tap where it goes' : 'Tap an app to move it'),
-    h('button', { class: 'btn', onclick: () => { hp.apps = []; hp.system = []; HOME.pick = null; save(); } }, 'A–Z'),
+  clear(HOME.bar, HOME.edit ? [h('span', { class: 'grow dim' }, HOME.pick ? 'Tap where it goes' : 'Hold and drag, or tap'),
+    h('button', { class: 'btn', onclick: () => { HOME.pick = null; resetOrder('apps', 'system'); } }, 'A–Z'),
     h('button', { class: 'btn pri', onclick: () => editHome(false) }, 'Done')] : null);
   hp.order.forEach((k, i) => {
     const el = HOME.els[k], off = hp.off.includes(k);
@@ -2326,6 +2555,7 @@ function layers() {
   if (w) out.push(goHome, ...(w.layers ? w.layers() : []));
   else if (HOME.edit) out.push(() => editHome(false));
   if (LAUNCH) out.push(closeLauncher);
+  if (DIR) out.push(closeDir);
   if (popEl) out.push(closePop);
   return out;
 }
@@ -2366,6 +2596,24 @@ if (window.visualViewport) for (const ev of ['resize', 'scroll']) visualViewport
 /* ================= boot ================= */
 /* framed (e.g. embedded on tylerirl.com): let the host page's background show through */
 const FRAMED = (() => { try { return window.top !== window.self; } catch { return true; } })();
+
+/* a picture behind the desktop: shrunk here, kept on the ship, so every device has it */
+function setWall(w) {
+  if (w === 'image' && !S.L.prefs.wallAt && !S.L.prefs.wallUrl) return pickWall();
+  S.L.prefs.wall = w; applyPrefs(); saveLayout(); emit('wall');
+}
+const pickWall = () => h('input', { type: 'file', accept: 'image/*', onchange: e => e.target.files[0] && wallFrom(e.target.files[0]) }).click();
+async function wallFrom(blob) {
+  try {
+    const bm = await createImageBitmap(blob), k = Math.min(1, 2560 / Math.max(bm.width, bm.height));
+    const cv = h('canvas', { width: Math.round(bm.width * k), height: Math.round(bm.height * k) });
+    const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bm, 0, 0, cv.width, cv.height);
+    const out = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', .87));
+    const r = await req(API + '/wall', { method: 'POST', body: out, headers: { 'content-type': 'image/jpeg' } });
+    if (!r.ok) throw new Error('http ' + r.status);
+    Object.assign(S.L.prefs, { wallAt: Date.now(), wallUrl: null }); setWall('image');
+  } catch (e) { toast('Could not use that picture: ' + (e.message || 'not an image'), 'bad'); }
+}
 
 /* ================= isoline wallpaper =================
    hairline contours of a slowly warping noise field, tinted by the accent */
@@ -2476,7 +2724,7 @@ function shell() {
       h('div', { class: 'sp' }),
       h('button', { id: 'showdesk', title: 'Show desktop', onclick: showDesktop })),
     h('div', { id: 'toasts' }));
-  pullToRefresh($('#mhome'));
+  pullToRefresh($('#mhome')); sortable($('#mhome'));
 }
 /* first visit: a short tour */
 function welcome() {
@@ -2558,9 +2806,9 @@ async function boot() {
   on('live', renderTray);
   on('pals', renderTray);
   on('hark', () => { renderTasks(); if (inMobile()) renderMobile(); });
-  on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobile(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
+  on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); redrawApps(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
   on('hark', renderTray); on('vitals', renderTray);
-  startFeed();
+  startFeed(); PUSH.check();
   setInterval(tickClocks, 1000);
   setInterval(loadVitals, 10000);
   setInterval(() => { if (!CH.live) loadDesks(); }, 20000);

@@ -135,7 +135,11 @@ VIEWS.storage = (root, w) => {
       const src = presign(c, 'GET', { key: f.key }), pub = s3Public(c, f.key), v = /\.(mp4|webm|mov)$/i.test(f.key), a = /\.(mp3|ogg|wav|m4a)$/i.test(f.key);
       clear(det, h('button', { class: 'btn mback', onclick: () => { st.open = null; split.classList.remove('det'); drawList(); } }, '‹ Files'),
         h('div', { class: 'prv' }, isPic(f.key) ? h('img', { src, alt: '' }) : v ? h('video', { src, controls: true }) : a ? h('audio', { src, controls: true }) : icon('file')),
-        h('div', { class: 'pad' }, h('div', { class: 'acts' }, h('button', { class: 'btn pri', onclick: () => navigator.clipboard.writeText(pub).then(() => toast('Copied', 'ok')) }, icon('copy'), 'Link'), h('a', { class: 'btn', href: src, target: '_blank', rel: 'noopener' }, icon('pop'), 'Open'), h('button', { class: 'btn danger', onclick: () => del([f.key]) }, icon('trash'), 'Delete')),
+        h('div', { class: 'pad' }, h('div', { class: 'acts' }, h('button', { class: 'btn pri', onclick: () => navigator.clipboard.writeText(pub).then(() => toast('Copied', 'ok')) }, icon('copy'), 'Link'), h('a', { class: 'btn', href: src, target: '_blank', rel: 'noopener' }, icon('pop'), 'Open'), isPic(f.key) ? h('button', { class: 'btn', onclick: async () => {
+            // a bucket that lets pages read it gives us a copy to keep on the ship; else link to it
+            try { const r = await fetch(src); if (!r.ok) throw 0; return void wallFrom(await r.blob()); } catch { }
+            try { await tryImage(pub); Object.assign(S.L.prefs, { wallUrl: pub }); setWall('image'); } catch { toast('The bucket won’t show that picture', 'bad'); }
+          } }, icon('image'), 'Wallpaper') : null, h('button', { class: 'btn danger', onclick: () => del([f.key]) }, icon('trash'), 'Delete')),
           kvf('Name', h('span', { class: 'mono' }, f.key)), kvf('Size', bytes(f.size)), kvf('Changed', fmtDate(f.at / 1000)), kvf('Link', h('span', { class: 'mono' }, pub))));
     };
     const split = h('div', { class: 'split md obs' + (st.open ? ' det' : '') }, list, det);

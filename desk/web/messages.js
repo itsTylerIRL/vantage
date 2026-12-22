@@ -12,6 +12,8 @@ const M = {
   dms: [], clubs: {}, dmInvites: [], groupInvites: {},
   heads: {},       // convo key -> { recency, latest }
   unread: {},      // convo key -> count (from %activity)
+  loud: {},        // the same, only what its alert setting lets through
+  vol: {},         // source -> alert settings, shared with the Tlon apps
   contacts: {},    // ~ship -> { nickname, avatar }
   convos: {},      // convo key -> { posts: Map(id -> post), older, loaded }
   open: new Set(), // keys open in a window: kept fresh, marked read
@@ -70,7 +72,7 @@ async function msgLoad() {
     M.heads = {};
     for (const x of (heads && heads.channels) || []) M.heads[x.nest] = x;
     for (const x of (heads && heads.dms) || []) M.heads[typeof x.whom === 'string' ? x.whom : x.whom.ship || x.whom.club] = x;
-    await Promise.all([msgActivity(), msgContacts(), msgForeigns()]);
+    await Promise.all([msgActivity(), msgContacts(), msgForeigns(), msgVolumes()]);
     M.ready = true; emit('msg');
   })().finally(() => { M.loading = null; });
   return M.loading;
@@ -78,19 +80,27 @@ async function msgLoad() {
 async function msgActivity() {
   try {
     const a = await scry('activity', '/v4/activity');
-    const u = {};
+    const u = {}, at = {}, loud = {};
     for (const [src, s] of Object.entries(a || {})) {
       const n = s.count || 0;
       if (src.startsWith('ship/')) u[src.slice(5)] = n;
       else if (src.startsWith('club/')) u[src.slice(5)] = n;
       else if (src.startsWith('channel/')) u[src.slice(8)] = n;
+      const k = src.replace(/^[a-z]+\//, ''), l = s['notify-count'] === undefined ? n : s['notify-count'];
+      if (n && l && /^(ship|club|channel)\//.test(src)) { at[k] = s.recency || 0; loud[k] = l; }
     }
-    const prev = M.unread, first = !M.seenActivity;
-    M.unread = u; M.seenActivity = true;
-    if (!first) {
-      const grew = Object.keys(u).filter(k => (u[k] || 0) > (prev[k] || 0) && isConvo(k));
-      if (grew.length) bannerNew(grew);
-    }
+    const prev = M.loud, first = !M.seenActivity;
+    M.unread = u; M.loud = loud; M.seenActivity = true;
+    const last = toldAt(), direct = k => kindOf(k) === 'dm' || kindOf(k) === 'club';
+    let grew = first
+      ? (last ? Object.keys(at).filter(k => direct(k) && at[k] > last) : []) // DMs that came while Vantage was closed
+      : Object.keys(at).filter(k => loud[k] > (prev[k] || 0));
+    toldAt(Math.max(last, ...Object.values(at), last ? 0 : Date.now()));
+    // someone new: not in the lists we loaded earlier
+    if (grew.some(k => direct(k) && !isConvo(k))) await Promise.all([
+      scry('chat', '/dm').then(x => { M.dms = x || []; }), scry('chat', '/clubs').then(x => { M.clubs = x || {}; }), scry('chat', '/dm/invited').then(x => { M.dmInvites = x || []; })]).catch(() => { });
+    grew = grew.filter(isConvo).sort((a, b) => direct(b) - direct(a) || at[b] - at[a]);
+    if (grew.length) bannerNew(grew);
   } catch { }
   emit('msg'); renderTasks(); renderTray();
 }
@@ -104,18 +114,49 @@ async function msgContacts() {
     }
   } catch { }
 }
+async function msgVolumes() { try { M.vol = await scry('activity', '/v4/volume-settings') || {}; } catch { } }
+/* alert levels, as Tlon's apps write them. a chat without one follows its group, then the ship's default */
+const LEVELS = { loud: 'Everything', medium: 'Posts and mentions', soft: 'Mentions and replies', hush: 'Nothing' };
+const EV_ON = ['post-mention', 'reply-mention', 'dm-invite', 'dm-post', 'dm-post-mention', 'dm-reply', 'dm-reply-mention', 'group-ask', 'group-invite', 'flag-post', 'flag-reply'], EV_OFF = ['reply', 'group-join', 'group-kick', 'group-role'], EV_POST = ['post', 'react', 'dm-react'];
+const volMap = l => Object.fromEntries([...EV_ON, ...EV_OFF, ...EV_POST].map(e => [e, { unreads: !/react/.test(e), notify: l === 'loud' || l !== 'hush' && (EV_ON.includes(e) || l === 'medium' && EV_POST.includes(e)) }]));
+function levelIn(v) {
+  const es = Object.entries(v || {}).filter(([k]) => !/react|note/.test(k)); if (!es.length) return null;
+  if (es.every(([, x]) => x.notify)) return 'loud'; if (es.every(([, x]) => !x.notify)) return 'hush';
+  return (v.post || {}).notify && !(v.reply || {}).notify ? 'medium' : 'soft';
+}
+const volKey = k => k.startsWith('group:') ? 'group/' + k.slice(6) : (isChan(k) ? 'channel/' : kindOf(k) === 'dm' ? 'ship/' : 'club/') + k;
+const ownLevel = k => levelIn(M.vol[volKey(k)]);
+const levelOf = k => ownLevel(k) || (isChan(k) && groupOf(k) && ownLevel('group:' + groupOf(k))) || levelIn(M.vol.base) || 'medium';
+async function setLevel(k, l) {
+  const source = k.startsWith('group:') ? { group: k.slice(6) } : sourceOf(k), was = M.vol[volKey(k)];
+  if (l) M.vol[volKey(k)] = volMap(l); else delete M.vol[volKey(k)];
+  emit('msg');
+  try { await CH.poke('activity', 'activity-action-1', { adjust: { source, volume: l ? volMap(l) : null } }); setTimeout(msgActivity, 600); }
+  catch { if (was) M.vol[volKey(k)] = was; else delete M.vol[volKey(k)]; emit('msg'); toast('Not changed', 'bad'); }
+}
+function levelMenu(k, x, y) {
+  const own = ownLevel(k), dm = !k.startsWith('group:') && !isChan(k), now = levelOf(k);
+  menu(x, y, [{ head: 'Alerts' }, ...(dm ? [['medium', 'On'], ['hush', 'Off']] : Object.entries(LEVELS)).map(([l, t]) => ({ label: t, icon: (dm ? (now === 'hush') === (l === 'hush') : own === l) ? 'check' : null, on: () => setLevel(k, dm && l === 'medium' ? null : l) })),
+    dm ? null : '-', dm ? null : { label: 'Same as ' + (k.startsWith('group:') ? 'other groups' : 'the group'), icon: own ? null : 'check', on: () => setLevel(k, null) }]);
+}
 async function msgForeigns() {
   try { M.groupInvites = await scry('groups', '/v1/foreigns') || {}; } catch { M.groupInvites = {}; }
 }
-/* a banner for new messages: not for the conversation you're reading,
-   not under do not disturb, and not twice when %hark already announced it */
-let lastHarkGroups = 0;
+/* how far this browser has announced messages (ms), kept between visits */
+let toldMs = 0;
+function toldAt(ms) {
+  if (ms === undefined) { if (!toldMs) try { toldMs = +localStorage.getItem('vantage-told') || 0; } catch { } }
+  else if (ms !== toldMs) { toldMs = ms; try { localStorage.setItem('vantage-told', ms); } catch { } }
+  return toldMs;
+}
+/* a banner for new messages: not for the conversation you're reading, and not under do
+   not disturb. Tlon's agents don't post to %hark, so this is the only thing announcing them */
 async function bannerNew(keys) {
   const p = S.L.prefs;
   if (p.dnd || p.muted.includes('sys:messages')) return;
   const reading = k => M.open.has(k) && document.hasFocus() && !document.hidden;
   keys = keys.filter(k => !reading(k));
-  if (!keys.length || Date.now() - lastHarkGroups < 4000) return;
+  if (!keys.length) return;
   try {
     const heads = await scry('groups-ui', '/v4/heads');
     for (const x of heads.channels || []) M.heads[x.nest] = x;
@@ -126,15 +167,14 @@ async function bannerNew(keys) {
     if (post && post.author === our()) continue;
     const who = post ? nick(post.author) : '';
     const title = kindOf(k) === 'dm' ? who || convoTitle(k) : convoTitle(k);
-    const body = post ? (kindOf(k) === 'dm' ? '' : who + ': ') + plain(post.content).slice(0, 140) : 'New messages';
-    richToast('sys:messages', [h('b', null, title), ' ', body], () => openConvo(k), null, 7000);
-    if (p.sysnote && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
-      try { const n = new Notification(title, { body, icon: BASE + '/icon-192.png', tag: 'msg:' + k }); n.onclick = () => { window.focus(); openConvo(k); n.close(); }; } catch { }
-    }
+    const go = () => M.dmInvites.includes(k) ? openSys('messages') : openConvo(k); // an invite is answered from the list
+    const body = post ? (kindOf(k) === 'dm' ? '' : who + ': ') + plain(post.content).slice(0, 140) : M.dmInvites.includes(k) ? 'wants to message you' : 'New messages';
+    richToast('sys:messages', [h('b', null, title), ' ', body], go, null, 7000);
+    sysNote(title, body, 'msg:' + k, null, go);
   }
 }
-const msgUnreadTotal = () => Object.entries(M.unread).reduce((a, [k, n]) => a + (isConvo(k) ? n : 0), 0);
-const isConvo = k => isChan(k) ? !!groupOf(k) : kindOf(k) === 'dm' ? M.dms.includes(k) : !!M.clubs[k];
+const msgUnreadTotal = () => Object.entries(M.loud).reduce((a, [k, n]) => a + (isConvo(k) ? n : 0), 0);
+const isConvo = k => isChan(k) ? !!groupOf(k) : kindOf(k) === 'dm' ? M.dms.includes(k) || M.dmInvites.includes(k) : !!M.clubs[k];
 
 /* a post from either agent, in one shape */
 function norm(raw, key) {
@@ -232,7 +272,7 @@ const lastRead = {};
 async function markConvoRead(k) {
   if (!M.unread[k] || Date.now() - (lastRead[k] || 0) < 3000) return;
   lastRead[k] = Date.now();
-  M.unread[k] = 0; emit('msg'); renderTasks();
+  M.unread[k] = 0; delete M.loud[k]; emit('msg'); renderTasks();
   try { await CH.poke('activity', 'activity-action-2', { read: { source: sourceOf(k), action: { all: { time: null, deep: false } } } }); }
   catch { try { await CH.poke('activity', 'activity-action-1', { read: { source: sourceOf(k), action: { all: { time: null, deep: false } } } }); } catch { } }
 }
@@ -264,7 +304,7 @@ function onMsgFact(j) {
 }
 CH.watch('channels', '/v4', onMsgFact);
 CH.watch('chat', '/v4', onMsgFact);
-CH.watch('activity', '/v4/unreads', activitySoon);
+CH.watch('activity', '/v4', activitySoon); // new events come only here; /v4/unreads carries just reads
 CH.watch('groups', '/v3/groups', listsSoon);
 
 /* ---------- story: render ---------- */
@@ -387,10 +427,11 @@ VIEWS.messages = (root, w) => {
   const preview = k => { const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() ? 'You: ' : '') + plain(p.content) : ''; };
   const row = (k, label) => {
     const u = M.unread[k] || 0, kd = kindOf(k);
-    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k },
+    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); levelMenu(k, e.clientX, e.clientY); } },
       kd === 'dm' ? avatar(k, 'sm') : h('span', { class: 'kic' }, KICON[kd]),
       h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, label || convoTitle(k)), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
-      u ? h('span', { class: 'mcount' }, u > 99 ? '99+' : u) : null);
+      levelOf(k) === 'hush' ? icon('belloff', 'mq') : null,
+      u ? h('span', { class: 'mcount' + (M.loud[k] ? '' : ' q') }, u > 99 ? '99+' : u) : null);
   };
   const match = (k, extra = '') => !st.q || (convoTitle(k) + ' ' + k + ' ' + extra).toLowerCase().includes(st.q);
   const rec = k => (M.heads[k] && M.heads[k].recency) || 0;
@@ -447,6 +488,7 @@ VIEWS.messages = (root, w) => {
   function groupMenu(f, g, x, y) {
     menu(x, y, [{ head: (g.meta && g.meta.title) || f },
       { label: 'Mark all read', icon: 'check', on: () => Object.keys(g.channels || {}).forEach(markConvoRead) },
+      { label: 'Alerts…', icon: 'bell', on: () => levelMenu('group:' + f, x, y) },
       { label: 'Copy group ID', icon: 'copy', on: () => navigator.clipboard.writeText(f).then(() => toast('Copied', 'ok')) },
       S.byDesk.groups ? { label: 'Open in Tlon', icon: 'pop', on: () => openApp('groups', { url: `/apps/groups/groups/${f}` }) } : null,
       '-', { label: 'Leave group', icon: 'x', danger: true, on: async () => { if (await confirmAct(`Leave ${(g.meta && g.meta.title) || f}?`)) { await CH.poke('groups', 'group-leave', f).catch(() => toast('Failed', 'bad')); setTimeout(msgLoad, 1500); } } }]);
@@ -500,6 +542,7 @@ VIEWS.messages = (root, w) => {
       kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
       h('div', { class: 'grow' }, h('div', { class: 'mtitle' }, convoTitle(k)),
         h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k)) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
+      h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
       kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
       h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')));
     const body = h('div', { class: 'mbody' });
@@ -669,7 +712,7 @@ VIEWS.messages = (root, w) => {
   }
 
   /* keep things fresh */
-  offs.push(on('msg', () => { drawSide(); if (!st.key && M.ready) drawMain(); }));
+  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); if (!st.key && M.ready) drawMain(); }));
   let lastKey = null;
   const watchKey = () => {
     if (lastKey === st.key) return; lastKey = st.key;
@@ -742,4 +785,10 @@ function createGroup() {
 
 /* keep unread counts for the taskbar even when the window is closed */
 setTimeout(() => { if (typeof S !== 'undefined' && S.L) msgLoad().catch(() => { }); }, 2500);
-setInterval(() => { if (!document.hidden && !CH.live) msgActivity(); }, 60e3);
+/* the stream can die quietly (sleep, a changed network), so ask as well: after a
+   reconnect, on coming back, and now and then, in the background too */
+const catchUp = debounce(() => { if (M.ready) msgActivity(); }, 1000);
+let wasLive = false;
+on('live', () => { if (CH.live && !wasLive) catchUp(); wasLive = CH.live; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
+setInterval(catchUp, 60e3);

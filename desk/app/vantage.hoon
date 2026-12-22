@@ -31,6 +31,11 @@
 ::    POST  /api/ally/<ship>         look up what a ship publishes
 ::    POST  /api/hark/seen           mark all notifications read
 ::    POST  /api/hi/<ship>           |hi, from the pals tray
+::    GET   /api/alerts              the last 20 things worth a notification
+::    GET   /api/push                browsers we wake when vantage is closed
+::    POST  /api/push/<id>/<act>     on (<- {to, key, toks}) off test
+::    GET   /api/wall                the desktop's picture
+::    POST  /api/wall                <- the image, or nothing to remove it
 ::    GET   /api/root                whether we serve /, and who has it now
 ::    POST  /api/root                <- {on: bool, guest: '/path' or ''}
 ::
@@ -44,7 +49,7 @@
 /-  docket
 /+  default-agent, dbug, server
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4)
 +$  state-0
   $:  %0
       layout=(unit @t)
@@ -82,6 +87,29 @@
       mass=(unit [when=@da txt=@t])
       busy=?
   ==
++$  state-4
+  $:  %4
+      layout=(unit @t)
+      paused=(map desk [=ship =desk])
+      root=?
+      guest=@t
+      prev=@tas
+      jobs=(map @ta job)
+      mass=(unit [when=@da txt=@t])
+      busy=?
+      ::  browsers to wake when something happens, what happened lately, and
+      ::  whether a wake-up is already on its way
+      subs=(map @ta caller)
+      alerts=(list alert)
+      due=?
+      ::  a picture to put behind the desktop
+      backdrop=(unit [type=@t data=octs])
+  ==
+::  a browser's push address, its public key, and passes it signed for us in
+::  advance (each good between two unix times), so the ship holds no key.
+::  .code: what the push service last said
++$  caller  [to=@t key=@t toks=(list [from=@ud til=@ud jwt=@t]) made=@da code=@ud]
++$  alert  [when=@da from=@tas what=json]
 ::  one file in a commit: new contents, contents from an old revision (of
 ::  itself or another file), or gone
 +$  edit  [=path how=$%([%mime p=octs] [%from rev=@ud] [%copy rev=@ud src=path] [%del ~])]
@@ -109,7 +137,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-3
+=|  state-4
 =*  state  -
 ^-  agent:gall
 =<
@@ -128,14 +156,20 @@
   |=  old=vase
   ^-  (quip card _this)
   =/  o  !<(versioned-state old)
-  =/  new=state-3
+  =/  new=state-4
     ?-  -.o
-      %3  o(busy |)
-      %2  [%3 layout.o paused.o root.o guest.o prev.o ~ ~ |]
-      %1  [%3 layout.o paused.o root.o guest.o %docket ~ ~ |]
-      %0  [%3 layout.o paused.o | '' %docket ~ ~ |]
+      %4  o(busy |, due |)
+      %3  [%4 layout.o paused.o root.o guest.o prev.o jobs.o mass.o | ~ ~ | ~]
+      %2  [%4 layout.o paused.o root.o guest.o prev.o ~ ~ | ~ ~ | ~]
+      %1  [%4 layout.o paused.o root.o guest.o %docket ~ ~ | ~ ~ | ~]
+      %0  [%4 layout.o paused.o | '' %docket ~ ~ | ~ ~ | ~]
     ==
   :_  this(state new)
+  %+  weld
+    ^-  (list card)
+    ?:  =(~ subs.new)  ~
+    [%pass /push/check %arvo %b %wait (add now.bowl ~s10)]~
+  ^-  (list card)
   ?.  root.new  ~
   :~  [%pass /eyre/root %arvo %e %connect [~ /] dap.bowl]
       [%pass /root/check %arvo %b %wait (add now.bowl ~m5)]
@@ -161,6 +195,15 @@
 ++  on-agent
   |=  [=wire =sign:agent:gall]
   ^-  (quip card _this)
+  ?:  ?=([%watch @ ~] wire)
+    ?-  -.sign
+      %poke-ack   `this
+      %watch-ack  ~?(?=(^ p.sign) [dap.bowl %watch-refused wire] `this)
+      %kick       [(watches:hc ~) this]
+      %fact
+    =^  cards  state  (heard:hc i.t.wire cage.sign)
+    [cards this]
+    ==
   ?.  ?=(%poke-ack -.sign)  (on-agent:def wire sign)
   ~?  ?=(^ p.sign)  [dap.bowl %poke-failed wire]
   `this
@@ -211,6 +254,29 @@
     :-  [status-code.response-header.res ~[['content-type' 'text/plain'] ['cache-control' 'no-store']]]
     ?~(full-file.res ~ `data.u.full-file.res)
   ::
+  ::  now and then: still listening to the apps that announce things?
+  ::
+      [%push %check ~]
+    ?:  =(~ subs)  `this
+    :_  this
+    [[%pass /push/check %arvo %b %wait (add now.bowl ~m30)] (watches:hc ~)]
+  ::
+  ::  something happened a moment ago: wake every browser that asked
+  ::
+      [%push %send ~]
+    :_  this(due |)
+    (murn ~(tap by subs) |=([id=@ta s=caller] (wake:hc id s)))
+  ::
+  ::  what a push service said.  gone means the browser unsubscribed
+  ::
+      [%push %to @ ~]
+    ?.  ?=([%iris %http-response %finished *] sign-arvo)  `this
+    =/  code  status-code.response-header.client-response.sign-arvo
+    =/  s  (~(get by subs) i.t.t.wire)
+    ?~  s  `this
+    ?:  |(=(404 code) =(410 code))  `this(subs (~(del by subs) i.t.t.wire))
+    `this(subs (~(put by subs) i.t.t.wire u.s(code code)))
+  ::
   ::  every five minutes while we serve /: if someone else took it, take it back
   ::
       [%root %check ~]
@@ -252,6 +318,94 @@
   ^-  ?
   .^(? %gu (bp dap /$))
 ::
+::  +watches: listen to %activity and %hark, unless we already do.  only
+::  while some browser wants waking
+::
+++  watches
+  |=  ~
+  ^-  (list card)
+  ?:  =(~ subs)  ~
+  %+  murn
+    `(list [app=@tas =path])`~[[%activity /v4/notifications] [%hark /ui]]
+  |=  [app=@tas =path]
+  ^-  (unit card)
+  ?:  (~(has by wex.bowl) [/watch/[app] our.bowl app])  ~
+  ?.  (running app)  ~
+  `[%pass /watch/[app] %agent [our.bowl app] %watch path]
+::  +heard: one of them announced something.  the app's own desk knows how to
+::  turn it into json, so we don't depend on its types
+::
+++  heard
+  |=  [app=@ta =cage]
+  ^-  (quip card state-4)
+  =/  desk  ?:(=(%activity app) %groups %landscape)
+  =/  j
+    %-  mule  |.
+    =/  =tube:clay  .^(tube:clay %cc (bp desk /[p.cage]/json))
+    !<(json (tube q.cage))
+  ?:  ?=(%| -.j)  ~&([dap.bowl %cannot-read p.cage] `state)
+  ?.  |(=(%activity app) ?=([%o [[%add-yarn *] *]] p.j))  `state
+  ?:  (hushed app p.j)  `state
+  =.  alerts  (scag 20 `(list alert)`[[now.bowl app p.j] alerts])
+  ?:  due  `state
+  :_  state(due &)
+  [%pass /push/send %arvo %b %wait (add now.bowl ~s1)]~
+::  +hushed: do not disturb, or an app muted in vantage
+::
+++  hushed
+  |=  [app=@ta j=json]
+  ^-  ?
+  =/  r
+    %-  mule  |.
+    =/  l=json  (need (de:json:html (need layout)))
+    ?>  ?=([%o *] l)
+    =/  p  (~(got by p.l) 'prefs')
+    ?>  ?=([%o *] p)
+    ?:  =([~ %b &] (~(get by p.p) 'dnd'))  &
+    =/  m  (~(get by p.p) 'muted')
+    ?.  ?=([~ %a *] m)  |
+    =/  who=@t
+      ?:  =(%activity app)  'sys:messages'
+      %.  j
+      =,  dejs:format
+      (ot ~[add-yarn+(ot ~[yarn+(ot ~[rope+(ot ~[desk+so])])])])
+    (lien p.u.m |=(x=json =([%s who] x)))
+  ?:(?=(%| -.r) | p.r)
+::  +wake: an empty push.  it says only that something happened; the browser
+::  then asks us what
+::
+++  wake
+  |=  [id=@ta s=caller]
+  ^-  (unit card)
+  =/  sec=@ud  (unt:chrono:userlib now.bowl)
+  =/  ok  (skim toks.s |=([from=@ud til=@ud @] &((lte from sec) (gth til sec))))
+  ?~  ok  ~
+  =/  heads
+    :~  ['TTL' '86400']
+        ['Urgency' 'high']
+        ['Authorization' (rap 3 'vapid t=' jwt.i.ok ', k=' key.s ~)]
+    ==
+  :-  ~
+  :*  %pass  /push/to/[id]  %arvo  %i
+      %request  [%'POST' (keep-escapes to.s) heads `[0 '']]  *outbound-config:iris
+  ==
+::  +push-host: the browsers' own push services, and nowhere else
+::
+++  push-host
+  |=  url=@t
+  ^-  ?
+  =/  u  (de-purl:html url)
+  ?~  u  |
+  ?.  p.p.u.u  |
+  ?^  q.p.u.u  |
+  =*  h  r.p.u.u
+  ?.  ?=(%& -.h)  |
+  ?|  ?=([%com %googleapis %fcm *] p.h)
+      ?=([%com %apple %push *] p.h)
+      ?=([%com %mozilla %services %push *] p.h)
+      ?=([%com %windows %notify *] p.h)
+  ==
+::
 ++  respond
   |=  [type=@t =octs]
   ^-  simple-payload:http
@@ -286,7 +440,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-3)
+  ^-  (quip card state-4)
   =/  give
     |=  p=simple-payload:http
     ^-  (list card)
@@ -326,7 +480,7 @@
           req=inbound-request:eyre
           rl=request-line:server
       ==
-  ^-  (quip card state-3)
+  ^-  (quip card state-4)
   :_  state
   %-  give
   ?.  |(=(~ site.rl) =(~[''] site.rl))  not-found:gen:server
@@ -368,7 +522,7 @@
           rl=request-line:server
           site=(list @t)
       ==
-  ^-  (quip card state-3)
+  ^-  (quip card state-4)
   ?+    site  [(give not-found:gen:server) state]
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
@@ -380,7 +534,7 @@
     ?:  =([~ %css] ext.rl)
       [(give (respond 'text/css' (file /web/widget/css))) state]
     [(give (respond 'text/javascript' (file /web/widget/js))) state]
-      [?(%terminal %storage %idcard %files %feed) ~]
+      [?(%terminal %storage %idcard %files %feed %push %sw) ~]
     [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
@@ -402,7 +556,7 @@
           rev=(unit @ud)
           ext=(unit @ta)
       ==
-  ^-  (quip card state-3)
+  ^-  (quip card state-4)
   =/  get=?  ?=(%'GET' method.request.req)
   =/  post=?  ?=(%'POST' method.request.req)
   =/  nope  [(give (status 400)) state]
@@ -463,6 +617,73 @@
       [%desks ~]   [(give (jr desks-json)) state]
       [%vitals ~]  [(give (jr vitals-json)) state]
       [%widgets ~]  [(give (jr widgets-json)) state]
+  ::
+  ::  what happened lately, newest first
+  ::
+      [%alerts ~]
+    :_  state
+    %-  give  %-  jr
+    :-  %a
+    %+  turn  alerts
+    |=  a=alert
+    %-  pairs:enjs:format
+    ~[at+(time:enjs:format when.a) from+s+from.a what+what.a]
+  ::
+      [%push ~]
+    ::  the browsers that get woken
+    :_  state
+    %-  give  %-  jr
+    %-  pairs:enjs:format
+    %+  turn  ~(tap by subs)
+    |=  [id=@ta s=caller]
+    :-  id
+    %-  pairs:enjs:format
+    :~  made+(time:enjs:format made.s)
+        code+(numb:enjs:format code.s)
+        til+(numb:enjs:format (roll toks.s |=([[@ til=@ud @] m=@ud] (max til m))))
+    ==
+  ::
+      [%push @ ?(%on %off %test) ~]
+    ?.  post  [(give (status 405)) state]
+    =/  id  i.t.pax
+    ?.  ((sane %ta) id)  nope
+    ?:  ?=(%off i.t.t.pax)  [(give (status 204)) state(subs (~(del by subs) id))]
+    ?:  ?=(%test i.t.t.pax)
+      =/  s  (~(get by subs) id)
+      =/  c  ?~(s ~ (wake id u.s))
+      ?~  c  [(give (status 409)) state]
+      [[u.c (give (status 204))] state]
+    ?~  body.request.req  nope
+    ?:  (gth p.u.body.request.req 262.144)  [(give (status 413)) state]
+    =/  p
+      %-  mule  |.
+      %.  (need (de:json:html q.u.body.request.req))
+      =,  dejs:format
+      (ot ~[to+so key+so toks+(ar (at ~[ni ni so]))])
+    ?:  ?=(%| -.p)  nope
+    =/  [to=@t key=@t toks=(list [from=@ud til=@ud jwt=@t])]  p.p
+    ?.  (push-host to)  [(give (status 403)) state]
+    =/  first  =(~ subs)
+    =.  subs  (~(put by subs) id [to key toks now.bowl 0])
+    :_  state
+    %+  weld  (give (status 204))
+    ?.  first  (watches ~)
+    [[%pass /push/check %arvo %b %wait (add now.bowl ~m30)] (watches ~)]
+  ::
+  ::  the desktop's picture
+  ::
+      [%wall ~]
+    ?:  get
+      :_  state
+      %-  give
+      ?~  backdrop  not-found:gen:server
+      [[200 ~[['content-type' type.u.backdrop] ['cache-control' 'private, max-age=31536000']]] `data.u.backdrop]
+    ?.  post  [(give (status 405)) state]
+    ?~  body.request.req  [(give (status 204)) state(backdrop ~)]
+    ?:  (gth p.u.body.request.req 6.291.456)  [(give (status 413)) state]
+    =/  type  (fall (get-header:http 'content-type' header-list.request.req) '')
+    ?.  ?=(?(%'image/jpeg' %'image/png' %'image/webp') type)  [(give (status 415)) state]
+    [(give (status 204)) state(backdrop `[type u.body.request.req])]
   ::
       [%desk @ ~]
     =/  d  (slaw %tas i.t.pax)
@@ -713,7 +934,7 @@
 ::
 ++  commit
   |=  [give=$-(simple-payload:http (list card)) d=desk base=@ud edits=(list edit)]
-  ^-  (quip card state-3)
+  ^-  (quip card state-4)
   =/  say
     |=  [code=@ud key=@t =json]
     =/  p  (jr (pairs:enjs:format [key json]~))
