@@ -13,8 +13,12 @@ A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style insp
 - **Pals**: who's online (via %vitals), `|hi`, browse their apps, or message them.
 - **Launcher**: search across apps and system tools. Typing `~ship` browses that ship's published apps. Hide apps you never open, and pick apps to open at login.
 - **Explorer**: a Hawk-style inspector for every desk. Its tabs are overview (docket, source, hash, kelvin), agents, access (eyre bindings, publisher), a files browser with history, and a per-revision diff.
+- **Editing files**: in Explorer's files tab you can edit, create, upload (or drop in), move, download and delete files on any desk. You see a diff before anything is committed. If the ship can't build the result, nothing changes and you get the error. It also refuses if the file changed since you opened it. Every save is a revision: restore one file from an older one, or undo a whole revision from History. `%base/sys` is off limits.
+- **Terminal**: dojo in a window, over %herm. It opens its own session, so your real terminal isn't disturbed, and sessions keep running on the ship when you close the window. Phones get a row of tab, control and arrow keys.
+- **Storage**: the S3 bucket Tlon uploads to (%storage). Browse, preview, upload, delete, copy links, switch buckets and edit the settings. Listing and deleting go through your ship, which only talks to the endpoint you set; uploads go straight from the browser, so the bucket's CORS rule must allow your ship's address (there's a button to copy one). Ships hosted by Tlon can't list their files.
+- **ID**: your [%id](https://github.com/GlueWear/id) card by ~nolset (`|install ~nolset %id`). See your card, make lines public or private, look up other ships, and offer, accept or end exchanges. New offers show a banner. Editing the card and live passes open the ID app.
 - **App Center**: install, suspend, revive, pause or resume OTA, and uninstall. You can also browse what any ship publishes (%treaty).
-- **System Monitor**: identity, kernel, peers, desks, agents and latency.
+- **System Monitor**: identity, kernel, peers, desks, agents and latency. Memory shows the runtime's own report, with buttons for `|pack` and `|meld`.
 - **Widgets**: clocks, ship vitals, notifications, notes, a calendar, and opt-in BTC/ETH (coingecko) and weather (open-meteo).
 - **Widgets from other apps**: any app can offer its own by adding one file to its desk. See [docs/WIDGETS.md](docs/WIDGETS.md).
 - **Private by default**: Vantage only talks to your ship. Fonts are bundled. Weather and markets stay off until you allow outside data, and weather has no default location.

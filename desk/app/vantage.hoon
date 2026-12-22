@@ -16,6 +16,14 @@
 ::    GET   /api/raw/<d>/<path>      one file's bytes  [?rev=n]
 ::    GET   /api/history/<d>         its last 60 revisions
 ::    GET   /api/diff/<d>/<rev>      what changed in one revision
+::    POST  /api/write/<d>           <- {base, files}: commit an edit (see +edit)
+::    POST  /api/put/<d>/<path>?rev=n   <- bytes: commit one uploaded file
+::    GET   /api/job/<id>            how that commit went
+::    POST  /api/ship/<act>          pack meld mass
+::    GET   /api/mass                the last memory report
+::    POST  /api/s3                  <- {method, url}: list or delete in the
+::                                   ship's own bucket, which browsers can't
+::                                   unless the bucket allows it
 ::    GET   /api/widgets             widgets each running desk offers
 ::    GET   /api/vitals              ship, kernel, network, desks
 ::    POST  /api/kiln/<act>/<d>      suspend revive uninstall pause resume
@@ -33,7 +41,7 @@
 /-  docket
 /+  default-agent, dbug, server
 |%
-+$  versioned-state  $%(state-0 state-1 state-2)
++$  versioned-state  $%(state-0 state-1 state-2 state-3)
 +$  state-0
   $:  %0
       layout=(unit @t)
@@ -58,6 +66,30 @@
       guest=@t
       prev=@tas
   ==
++$  state-3
+  $:  %3
+      layout=(unit @t)
+      paused=(map desk [=ship =desk])
+      root=?
+      guest=@t
+      prev=@tas
+      ::  recent commits made from the page
+      jobs=(map @ta job)
+      ::  the last memory report, as json, and whether one is running
+      mass=(unit [when=@da txt=@t])
+      busy=?
+  ==
+::  one file in a commit: new contents, contents from an old revision (of
+::  itself or another file), or gone
++$  edit  [=path how=$%([%mime p=octs] [%from rev=@ud] [%copy rev=@ud src=path] [%del ~])]
+::  a commit runs in its own event: if it can't build, that event fails and
+::  the timer that started it brings back the reason
++$  job
+  $:  when=@da
+      =desk
+      edits=(list edit)
+      step=$%([%wait ~] [%ok ~] [%bad why=@t])
+  ==
 +$  card  card:agent:gall
 ::  path and ship, safe inside =,  enjs:format (which has gates of those names)
 +$  fpath  path
@@ -74,7 +106,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-2
+=|  state-3
 =*  state  -
 ^-  agent:gall
 =<
@@ -93,11 +125,12 @@
   |=  old=vase
   ^-  (quip card _this)
   =/  o  !<(versioned-state old)
-  =/  new=state-2
+  =/  new=state-3
     ?-  -.o
-      %2  o
-      %1  [%2 layout.o paused.o root.o guest.o %docket]
-      %0  [%2 layout.o paused.o | '' %docket]
+      %3  o(busy |)
+      %2  [%3 layout.o paused.o root.o guest.o prev.o ~ ~ |]
+      %1  [%3 layout.o paused.o root.o guest.o %docket ~ ~ |]
+      %0  [%3 layout.o paused.o | '' %docket ~ ~ |]
     ==
   :_  this(state new)
   ?.  root.new  ~
@@ -131,6 +164,34 @@
   ^-  (quip card _this)
   ?+  wire  (on-arvo:def wire sign-arvo)
     [%eyre *]  `this
+  ::
+      [%commit @ ~]
+    ?.  ?=([%behn %wake *] sign-arvo)  `this
+    =/  j  (~(get by jobs) i.t.wire)
+    ?~  j  `this
+    ?.  ?=(%wait -.step.u.j)  `this
+    ?^  error.sign-arvo
+      =/  why  (tang-text:hc u.error.sign-arvo)
+      `this(jobs (~(put by jobs) i.t.wire u.j(edits ~, step [%bad why])))
+    :-  [%pass /info/[i.t.wire] %arvo %c %info desk.u.j %& (turn edits.u.j (edit-miso:hc desk.u.j))]~
+    this(jobs (~(put by jobs) i.t.wire u.j(edits ~, step [%ok ~])))
+  ::
+      [%mass ~]
+    ?.  ?=([%dill %meme *] sign-arvo)  `this
+    `this(busy |, mass `[now.bowl (en:json:html (quacs-json:hc p.sign-arvo))])
+  ::
+  ::  the bucket answered: pass it on to the page that asked
+  ::
+      [%s3 @ ~]
+    ?.  ?=([%iris %http-response *] sign-arvo)  `this
+    =/  res  client-response.sign-arvo
+    ?:  ?=(%progress -.res)  `this
+    :_  this
+    %+  give-simple-payload:app:server  i.t.wire
+    ^-  simple-payload:http
+    ?:  ?=(%cancel -.res)  [[502 ~] ~]
+    :-  [status-code.response-header.res ~[['content-type' 'text/plain'] ['cache-control' 'no-store']]]
+    ?~(full-file.res ~ `data.u.full-file.res)
   ::
   ::  every five minutes while we serve /: if someone else took it, take it back
   ::
@@ -207,7 +268,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-2)
+  ^-  (quip card state-3)
   =/  give
     |=  p=simple-payload:http
     ^-  (list card)
@@ -223,7 +284,7 @@
   ?+    site
     ?.  authenticated.req
       [(give (login-redirect:gen:server request.req)) state]
-    (private give req rl site)
+    (private give eyre-id req rl site)
   ::
       [%manifest ~]  [(give (respond 'application/manifest+json' (as-octs:mimes:html manifest))) state]
       [%icon ~]      [(give (respond 'image/svg+xml' (file /web/icon/svg))) state]
@@ -247,7 +308,7 @@
           req=inbound-request:eyre
           rl=request-line:server
       ==
-  ^-  (quip card state-2)
+  ^-  (quip card state-3)
   :_  state
   %-  give
   ?.  |(=(~ site.rl) =(~[''] site.rl))  not-found:gen:server
@@ -284,11 +345,12 @@
 ::
 ++  private
   |=  $:  give=$-(simple-payload:http (list card))
+          eyre-id=@ta
           req=inbound-request:eyre
           rl=request-line:server
           site=(list @t)
       ==
-  ^-  (quip card state-2)
+  ^-  (quip card state-3)
   ?+    site  [(give not-found:gen:server) state]
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
@@ -300,6 +362,8 @@
     ?:  =([~ %css] ext.rl)
       [(give (respond 'text/css' (file /web/widget/css))) state]
     [(give (respond 'text/javascript' (file /web/widget/js))) state]
+      [?(%terminal %storage %idcard %files) ~]
+    [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
       [%api *]
@@ -307,19 +371,20 @@
       =/  a  (skim args.rl |=([k=@t v=@t] =('rev' k)))
       ?~  a  ~
       (rush value.i.a dem)
-    (api give req t.site rev ext.rl)
+    (api give eyre-id req t.site rev ext.rl)
   ==
 ::
 ::  +api: json endpoints and actions
 ::
 ++  api
   |=  $:  give=$-(simple-payload:http (list card))
+          eyre-id=@ta
           req=inbound-request:eyre
           pax=(list @t)
           rev=(unit @ud)
           ext=(unit @ta)
       ==
-  ^-  (quip card state-2)
+  ^-  (quip card state-3)
   =/  get=?  ?=(%'GET' method.request.req)
   =/  post=?  ?=(%'POST' method.request.req)
   =/  nope  [(give (status 400)) state]
@@ -420,9 +485,82 @@
     ?.  &(?=(^ d) ?=(^ fp))  nope
     =/  r  (mule |.(.^(* %cx (weld (dp u.d rev) u.fp))))
     ?:  ?=(%| -.r)  [(give not-found:gen:server) state]
-    ?^  p.r  [(give not-found:gen:server) state]
+    ?@  p.r
+      [(give (respond (mime-type (rear u.fp)) [(met 3 p.r) p.r])) state]
+    =/  m  (as-mime u.d rev u.fp)
+    ?~  m  [(give not-found:gen:server) state]
+    [(give (respond (mime-type (rear u.fp)) q.u.m)) state]
+  ::
+      [%write @ ~]
+    ?.  post  [(give (status 405)) state]
+    =/  d  (slaw %tas i.t.pax)
+    ?.  &(?=(^ d) ?=(^ body.request.req))  nope
+    =/  j  (de:json:html q.u.body.request.req)
+    ?~  j  nope
+    =/  p  (parse-edits u.j)
+    ?~  p  nope
+    (commit give u.d base.u.p edits.u.p)
+  ::
+      [%put @ ^]
+    ?.  post  [(give (status 405)) state]
+    =/  d  (slaw %tas i.t.pax)
+    =/  fp  (file-path t.t.pax ext)
+    ?.  &(?=(^ d) ?=(^ fp) ?=(^ rev))  nope
+    =/  =octs  ?~(body.request.req [0 0] u.body.request.req)
+    ?.  (lte p.octs 16.777.216)  [(give (status 413)) state]
+    (commit give u.d u.rev [u.fp %mime octs]~)
+  ::
+      [%job @ ~]
+    =/  j  (~(get by jobs) i.t.pax)
+    ?~  j  [(give not-found:gen:server) state]
     :_  state
-    (give (respond (mime-type (rear u.fp)) [(met 3 p.r) p.r]))
+    %-  give  %-  jr
+    %-  pairs:enjs:format
+    :~  state+s+-.step.u.j
+        err+?.(?=(%bad -.step.u.j) ~ s+why.step.u.j)
+        rev+(numb:enjs:format ud:.^(cass:clay %cw (dp desk.u.j ~)))
+    ==
+  ::
+      [%ship @ ~]
+    ?.  post  [(give (status 405)) state]
+    ?+    i.t.pax  nope
+        %pack
+      [[[%pass /pack %arvo %d %flog %pack ~] (give (status 204))] state]
+        %meld
+      [[[%pass /meld %arvo %d %flog %meld ~] (give (status 204))] state]
+        %mass
+      [[[%pass /mass %arvo %d %mass ~] (give (status 204))] state(busy &)]
+    ==
+  ::
+      [%mass ~]
+    :_  state
+    %-  give
+    %+  respond  'application/json'
+    %-  as-octs:mimes:html
+    %+  rap  3
+    :~  '{"busy":'  ?:(busy 'true' 'false')
+        ',"when":'  ?~(mass 'null' (en:json:html (sect:enjs:format when.u.mass)))
+        ',"report":'  ?~(mass 'null' txt.u.mass)
+        '}'
+    ==
+  ::
+      [%s3 ~]
+    ?.  post  [(give (status 405)) state]
+    ?~  body.request.req  nope
+    =/  j  (de:json:html q.u.body.request.req)
+    ?~  j  nope
+    =/  p
+      %.  u.j
+      (ot:dejs-soft:format ~[method+so:dejs-soft:format url+so:dejs-soft:format])
+    ?~  p  nope
+    =/  [method=@t url=@t]  u.p
+    ?.  ?=(?(%'GET' %'DELETE') method)  nope
+    ?.  (our-bucket url)  [(give (status 403)) state]
+    :_  state
+    :_  ~
+    :*  %pass  /s3/[eyre-id]  %arvo  %i
+        %request  [method (keep-escapes url) ~ ~]  *outbound-config:iris
+    ==
   ::
       [%kiln @ @ ~]
     ?.  post  [(give (status 405)) state]
@@ -520,6 +658,171 @@
   ?~  ext  `p
   ?.  ((sane %ta) u.ext)  ~
   `(snoc p u.ext)
+::
+::  +parse-edits: {base: rev, files: [{path, text | from, src | del}]}
+::
+++  parse-edits
+  |=  jon=json
+  ^-  (unit [base=@ud edits=(list edit)])
+  =/  r
+    %-  mule  |.
+    ?>  ?=([%o *] jon)
+    =/  fs  (~(got by p.jon) 'files')
+    ?>  ?=([%a ^] fs)
+    :-  (ni:dejs:format (~(got by p.jon) 'base'))
+    %+  turn  p.fs
+    |=  f=json
+    ^-  edit
+    ?>  ?=([%o *] f)
+    =/  pax=path  (stab (so:dejs:format (~(got by p.f) 'path')))
+    ?>  ?=([@ @ *] pax)
+    =/  text  (~(get by p.f) 'text')
+    ?^  text  [pax %mime (as-octs:mimes:html (so:dejs:format u.text))]
+    =/  from  (~(get by p.f) 'from')
+    ?^  from
+      ::  src: another file of the same mark, to move or copy one
+      ::
+      =/  src  (~(get by p.f) 'src')
+      ?~  src  [pax %from (ni:dejs:format u.from)]
+      =/  old=path  (stab (so:dejs:format u.src))
+      ?>  =((rear old) (rear pax))
+      [pax %copy (ni:dejs:format u.from) old]
+    ?>  (~(has by p.f) 'del')
+    [pax %del ~]
+  ?:(?=(%| -.r) ~ `p.r)
+::
+::  +commit: check an edit, then schedule it
+::
+++  commit
+  |=  [give=$-(simple-payload:http (list card)) d=desk base=@ud edits=(list edit)]
+  ^-  (quip card state-3)
+  =/  say
+    |=  [code=@ud key=@t =json]
+    =/  p  (jr (pairs:enjs:format [key json]~))
+    (give p(status-code.response-header code))
+  ?.  (~(has by pikes) d)  [(give not-found:gen:server) state]
+  =/  top  ud:.^(cass:clay %cw (dp d ~))
+  ?:  |((gth base top) =(0 base))  [(give (status 400)) state]
+  ::  the kernel only changes by update
+  ::
+  ?:  &(=(%base d) (lien edits |=(e=edit ?=([%sys *] path.e))))
+    [(say 403 'err' s+'%base/sys is the kernel: it only changes by update') state]
+  ::  someone else changed one of these since the page read it
+  ::
+  =/  late
+    %+  skip  edits
+    |=(e=edit =((file-hash d base path.e) (file-hash d top path.e)))
+  ?^  late
+    [(say 409 'changed' a+(turn late |=(e=edit `json`s+(spat path.e)))) state]
+  =/  r  (mule |.((turn edits (edit-miso d))))
+  ?:  ?=(%| -.r)  [(say 422 'err' s+(tang-text p.r)) state]
+  =/  id  (scot %uv (end [3 8] (sham eny.bowl d edits)))
+  ::  forget finished commits after an hour
+  ::
+  =/  keep
+    %-  ~(gas by *(map @ta job))
+    %+  skim  ~(tap by jobs)
+    |=([@ta j=job] (lth now.bowl (add when.j ~h1)))
+  :_  state(jobs (~(put by keep) id [now.bowl d edits %wait ~]))
+  :-  [%pass /commit/[id] %arvo %b %wait now.bowl]
+  (say 202 'id' s+id)
+::
+++  file-hash
+  |=  [d=desk rev=@ud p=path]
+  ^-  (unit @uvI)
+  fil:.^(arch %cy (weld (dp d `rev) p))
+::  +has-mark: does a desk have this mark's file (/mar/docket/0 is %docket-0)
+::
+++  has-mark
+  |=  [d=desk m=mark]
+  ^-  ?
+  %+  lien  (segments:clay m)
+  |=(p=path .^(? %cu (zing ~[(dp d ~) /mar p /hoon])))
+::  +as-mime: a file as bytes, by its own mark
+::
+++  as-mime
+  |=  [d=desk rev=(unit @ud) p=path]
+  ^-  (unit mime)
+  =/  m  (rear p)
+  =/  r
+    %-  mule  |.
+    ?:  =(%mime m)  .^(mime %cx (weld (dp d rev) p))
+    ?>  (has-mark d m)
+    =/  t  .^(tube:clay %cc (weld (dp d ~) /[m]/mime))
+    !<(mime (t .^(vase %cr (weld (dp d rev) p))))
+  ?:(?=(%| -.r) ~ `p.r)
+::  +edit-miso: one file of a commit as clay wants it.  crashes if the
+::  contents aren't valid for the file's mark
+::
+++  edit-miso
+  |=  d=desk
+  |=  e=edit
+  ^-  [path miso:clay]
+  =/  m  (rear path.e)
+  =/  here=?  !=(~ fil:.^(arch %cy (weld (dp d ~) path.e)))
+  :-  path.e
+  ?:  ?=(%del -.how.e)
+    ~|  "{(spud path.e)} is already gone"
+    ?>  here
+    [%del ~]
+  =/  =cage
+    :-  m
+    ?:  ?=(%from -.how.e)
+      [%noun .^(* %cx (weld (dp d `rev.how.e) path.e))]
+    ?:  ?=(%copy -.how.e)
+      [%noun .^(* %cx (weld (dp d `rev.how.e) src.how.e))]
+    =/  =mime  [/application/x-urb-unknown p.how.e]
+    ?:  =(%mime m)  !>(mime)
+    ~|  "%{(trip d)} has no %{(trip m)} mark, so it can't hold .{(trip m)} files"
+    ?>  (has-mark d m)
+    ~|  "not a valid .{(trip m)} file"
+    (.^(tube:clay %cc (weld (dp d ~) /mime/[m])) !>(mime))
+  ?:(here [%mut cage] [%ins cage])
+::
+++  tang-text
+  |=  t=tang
+  ^-  @t
+  %+  end  [3 20.000]
+  %-  of-wain:format
+  %+  turn  `wall`(zing (turn t |=(k=tank (wash [0 100] k))))
+  |=(l=tape (crip l))
+::
+++  quacs-json
+  |=  q=(list quac:dill)
+  ^-  json
+  :-  %a
+  %+  turn  q
+  |=  k=quac:dill
+  ^-  json
+  %-  pairs:enjs:format
+  :~  name+s+name.k
+      size+(numb:enjs:format size.k)
+      kids+(quacs-json quacs.k)
+  ==
+::  +keep-escapes: the runtime decodes a url's %xx and sends them bare, which
+::  breaks names with spaces and spoils the signature; escape the % itself
+::
+++  keep-escapes
+  |=  url=@t
+  ^-  @t
+  (rap 3 (turn (rip 3 url) |=(c=@ ?:(=('%' c) '%25' c))))
+::  +our-bucket: is this url on the s3 endpoint set in %storage?
+::
+++  our-bucket
+  |=  url=@t
+  ^-  ?
+  ?.  (running %storage)  |
+  =/  r
+    %-  mule  |.
+    =/  j  .^(json %gx (bp %storage /credentials/json))
+    =/  end=@t
+      %.  j
+      =,  dejs:format
+      (ot ['storage-update' (ot [%credentials (ou [%endpoint (un so)] ~)] ~)] ~)
+    =?  end  !|(=('http://' (^end [3 7] end)) =('https://' (^end [3 8] end)))
+      (cat 3 'https://' end)
+    =(p:(need (de-purl:html url)) p:(need (de-purl:html end)))
+  ?:(?=(%| -.r) | p.r)
 ::
 ++  mime-type
   |=  m=@ta
@@ -729,8 +1032,17 @@
         text+s+?:(big (end 3^1.048.576 n) n)
         clipped+b+big
     ==
-  ::  a structured file (desk.bill, desk.docket-0, ...): print the noun
+  ::  a structured file (desk.bill, desk.docket-0, ...): its text, or failing
+  ::  that the noun
   ::
+  =/  mim  (as-mime d rev p)
+  ?:  &(?=(^ mim) (lte p.q.u.mim 1.048.576))
+    %-  pairs
+    :~  path+s+(spat p)
+        binary+b+|
+        bytes+(numb p.q.u.mim)
+        text+s+q.q.u.mim
+    ==
   =/  pretty=(list @tD)
     =/  t  (mule |.((noah !>(;;((list @tas) n)))))
     ?:  ?=(%& -.t)  p.t

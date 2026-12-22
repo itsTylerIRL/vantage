@@ -72,6 +72,12 @@ const P = {
   msg: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.5 7.6C4.3 9.2 3 12 3 12s4 6 9 6a9 9 0 0 0 3.6-.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  cloud: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  idcard: '<path d="M3 5h18v14H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="10.5" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 16c0-2 1.3-3 3-3s3 1 3 3M14 10h4M14 14h4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  edit: '<path d="M5 19l1-4L16 5l3 3L9 18z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  trash: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  up: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  undo: '<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10H9" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   check: '<path d="m5 12 5 5 9-10" fill="none" stroke="currentColor" stroke-width="2"/>',
 };
 const icon = (n, cls) => { const s = h('span', { class: 'ico' + (cls ? ' ' + cls : '') }); s.innerHTML = '<svg viewBox="0 0 24 24">' + (P[n] || '') + '</svg>'; return s; };
@@ -160,7 +166,7 @@ const WALLS = ['isoline', 'none'];
 const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
-    v: 1, pinned: ['sys:messages', 'sys:explorer', 'sys:center', 'webterm', 'sys:monitor'],
+    v: 1, pinned: ['sys:messages', 'sys:explorer', 'sys:center', 'sys:terminal', 'sys:monitor'],
     windows: [], widgets: [],
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
@@ -388,7 +394,7 @@ const CH = (() => {
     if (n - acked >= 20) { acked = n; put([{ id: ++id, action: 'ack', 'event-id': n }]).catch(() => { }); }
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.response === 'diff' && byId[m.id]) byId[m.id].on(m.json);
-    else if (m.response === 'subscribe' && m.err && byId[m.id]) { console.warn('watch refused', byId[m.id].app, byId[m.id].path); byId[m.id].dead = true; delete byId[m.id]; }
+    else if (m.response === 'subscribe' && m.err && byId[m.id]) { console.warn('watch refused', byId[m.id].app, byId[m.id].path); const s = byId[m.id]; s.dead = true; delete byId[m.id]; s.dead0 && s.dead0(); }
     else if (m.response === 'quit' && byId[m.id]) { const s = byId[m.id]; delete byId[m.id]; if (!s.dead) put([subAct(s)]).catch(fail); }
     else if (m.response === 'poke' && pokes[m.id]) { const pk = pokes[m.id]; delete pokes[m.id]; m.err ? pk.no(new Error('nack')) : pk.ok(); }
   }
@@ -399,7 +405,22 @@ const CH = (() => {
   }
   addEventListener('pagehide', () => { if (uid) fetch('/~/channel/' + uid, { method: 'PUT', keepalive: true, credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: ++id, action: 'delete' }]) }); });
   return {
-    watch(app, path, on) { subs.push({ app, path, on }); },
+    watch(app, path, on, dead) { // → stop watching
+      const s = { app, path, on, dead0: dead }; subs.push(s);
+      if (es) put([subAct(s)]).catch(fail);
+      return () => {
+        if (!subs.includes(s)) return;
+        subs.splice(subs.indexOf(s), 1);
+        if (byId[s.id]) { delete byId[s.id]; put([{ id: ++id, action: 'unsubscribe', subscription: s.id }]).catch(() => { }); }
+        s.dead = true;
+      };
+    },
+    // several pokes in one request, in order; resolves when the ship has them
+    async send(app, mark, jsons) {
+      if (!uid) throw new Error('no channel');
+      const r = await put(jsons.map(json => ({ id: ++id, action: 'poke', ship: ship(), app, mark, json })));
+      if (!r.ok) throw new Error('http ' + r.status);
+    },
     start() { if (!uid && !timer) open(); },
     get live() { return live; },
     poke(app, mark, json) {
@@ -671,6 +692,7 @@ function toggleMax(w) {
 }
 function snapTo(w, mode) { w.el.classList.add('anim'); w.mode = mode; place(w); setTimeout(() => w.el.classList.remove('anim'), 180); rememberGeo(w); saveLayout(); }
 function closeWin(w) {
+  if (w.dirty && w.dirty() && !window.confirm('Discard unsaved changes?')) return;
   if (w.cleanup) try { w.cleanup(); } catch { }
   if (!inMobile()) rememberGeo(w);
   w.el.remove(); WM.wins.delete(w.id);
@@ -816,6 +838,7 @@ function renderTasks() {
   for (const w of [...WM.wins.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
     const k = appKey(w); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(w);
   }
+  const at = box.scrollLeft; let act = null;
   clear(box);
   for (const [k, ws] of groups) {
     const a = appInfo(k); if (!a) continue;
@@ -837,7 +860,11 @@ function renderTasks() {
     }, appIcon(k), h('span', { class: 'tt' }, a.title + (un ? ` · ${un} new` : '') + (upd ? ' · updated' : '')),
       un ? h('span', { class: 'nb' }, un > 99 ? '99+' : un) : upd ? h('span', { class: 'ud' }) : null);
     box.append(b);
+    if (active) act = b;
   }
+  box.scrollLeft = act || !box.dataset.act ? at : 0; // it scrolls on phones: stay put, unless the app in front just changed
+  if (act && box.dataset.act !== act.title) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  box.dataset.act = act ? act.title : '';
 }
 function taskClick(k, ws, btn) {
   if (!ws.length) return openApp(k);
@@ -1047,6 +1074,7 @@ function palsPanel(btn) {
           h('span', { class: 'grow mono ell', title: pl.ship }, shortShip(pl.ship), pl.theirs ? h('span', { class: 'faint' }, ' · wants to be pals') : !pl.mutual ? h('span', { class: 'faint' }, ' · pending') : null),
           h('button', { class: 'wb', title: 'Say hi (|hi)', onclick: async e => { e.stopPropagation(); try { await post('/hi/' + pl.ship); toast('hi sent to ' + shortShip(pl.ship), 'ok'); } catch { toast('hi failed', 'bad'); } } }, icon('hand')),
           h('button', { class: 'wb', title: 'Browse their apps', onclick: () => { closePop(); openSys('center', { tab: 'get', ship: pl.ship }); } }, icon('store')),
+          S.byDesk.id ? h('button', { class: 'wb', title: 'ID card', onclick: () => { closePop(); openSys('idcard', { ship: pl.ship }); } }, icon('idcard')) : null,
           S.byDesk.groups ? h('button', { class: 'wb', title: 'Message', onclick: () => { closePop(); openConvo(pl.ship); } }, icon('msg')) : null);
       }) : h('div', { class: 'empty' }, 'No pals yet')),
       S.byDesk.pals ? h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } }, h('button', { class: 'btn', onclick: () => { closePop(); openApp('pals'); } }, icon('users'), 'Open Pals')) : null);
@@ -1594,7 +1622,7 @@ VIEWS.explorer = (root, w) => {
   root.append(h('div', { class: 'pane' }, h('div', { class: 'split strip' }, h('div', { class: 'side' }, q, list), main)));
   const drawList = () => {
     clear(list, S.desks.filter(d => !st.q || d.desk.includes(st.q) || ((d.docket && d.docket.title) || '').toLowerCase().includes(st.q)).map(d =>
-      h('div', { class: 'si' + (d.desk === st.desk ? ' on' : ''), onclick: () => { st.desk = d.desk; st.file = null; st.rev = null; st.diffRev = null; drawList(); drawMain(); } },
+      h('div', { class: 'si' + (d.desk === st.desk ? ' on' : ''), onclick: () => { if (!dropEdit(st)) return; st.desk = d.desk; st.file = null; st.rev = null; st.diffRev = null; drawList(); drawMain(); } },
         appIcon(d.desk, 'sm'), h('span', { class: 'n' }, (d.docket && d.docket.title) || d.desk),
         h('span', { class: 'dot ' + (d.blocked ? 'warn' : d.zest === 'live' ? 'ok' : '') }))));
   };
@@ -1628,7 +1656,8 @@ VIEWS.explorer = (root, w) => {
       body);
     TABS[st.tab](body, d, k, my);
   };
-  w.layers = () => st.tab === 'files' && st.file ? [() => { st.file = null; drawMain(); }] : st.tab === 'history' && st.diffRev ? [() => { st.diffRev = null; drawMain(); }] : [];
+  w.dirty = () => editDirty(st);
+  w.layers = () => st.tab === 'files' && (st.file || st.edit) ? [() => { if (dropEdit(st)) st.file = null; drawMain(); }, ...(st.review ? [st.review] : [])] : st.tab === 'history' && st.diffRev ? [() => { st.diffRev = null; drawMain(); }] : [];
   const TABS = {
     overview(b, d, k) {
       add(b, h('div', { class: 'pad grid2' },
@@ -1679,8 +1708,8 @@ VIEWS.explorer = (root, w) => {
       const view = h('div', { class: 'main' });
       b.style.overflow = 'hidden';
       add(b, split);
-      add(split, side, h('div', { class: 'main' }, h('button', { class: 'btn mback', onclick: () => { st.file = null; $$('.tn.on', side).forEach(x => x.classList.remove('on')); showFile(); } }, '‹ Files'), view));
-      const revSel = h('select', { class: 'inp', style: { margin: '6px' }, onchange: () => { st.rev = revSel.value ? +revSel.value : null; st.file = null; drawMain(); } },
+      add(split, side, h('div', { class: 'main' }, h('button', { class: 'btn mback', onclick: () => { if (!E.leave()) return; st.file = null; $$('.tn.on', side).forEach(x => x.classList.remove('on')); showFile(); } }, '‹ Files'), view));
+      const revSel = h('select', { class: 'inp', style: { margin: '6px' }, onchange: () => { if (!dropEdit(st)) return void (revSel.value = st.rev || ''); st.rev = revSel.value ? +revSel.value : null; st.file = null; drawMain(); } },
         h('option', { value: '' }, 'rev ' + d.rev + ' (current)'));
       add(side, revSel);
       try {
@@ -1698,7 +1727,7 @@ VIEWS.explorer = (root, w) => {
           const v = n[key], ind = { paddingLeft: 8 + depth * 12 + 'px' };
           if (typeof v === 'string') {
             const label = key.replace('\0', '');
-            tree.append(h('div', { class: 'tn' + (st.file === v ? ' on' : ''), style: ind, title: v, onclick: e => { st.file = v; showFile(); $$('.tn.on', tree).forEach(x => x.classList.remove('on')); e.currentTarget.classList.add('on'); } }, icon('file'), label));
+            tree.append(h('div', { class: 'tn' + (st.file === v ? ' on' : ''), style: ind, title: v, onclick: e => { if (!E.leave()) return; st.file = v; showFile(); $$('.tn.on', tree).forEach(x => x.classList.remove('on')); e.currentTarget.classList.add('on'); } }, icon('file'), label));
           } else {
             const id = pre + key, isOpen = open.has(id);
             tree.append(h('div', { class: 'tn dir', style: ind, onclick: () => { isOpen ? open.delete(id) : open.add(id); redraw(); } }, icon(isOpen ? 'chevd' : 'chev'), key));
@@ -1717,19 +1746,28 @@ VIEWS.explorer = (root, w) => {
       }
       const redraw = () => { tree.replaceChildren(); walk(t2, 0, ''); };
       redraw(); add(side, tree);
+      const reload = file => { // after a commit
+        for (const k of ['d:' + d.desk, 'h:' + d.desk, 't:' + d.desk + ':null']) delete cache[k];
+        st.rev = null; st.file = file || null; st.edit = null;
+        if (st.file) st.file.split('/').slice(1, -2).reduce((pre, s) => { open.add(pre + s); return pre + s + '/'; }, '');
+        loadDesks(); drawMain();
+      };
+      const E = fileActions({ desk: d.desk, rev: d.rev, paths, view, st, w, reload, back: () => showFile() });
+      if (!st.rev) { side.insertBefore(E.bar, tree); E.drop(side); }
       const showFile = async () => {
         split.classList.toggle('det', !!st.file);
+        if (st.edit && st.edit.desk === d.desk) return E.editor();
         if (!st.file) return clear(view, h('div', { class: 'empty' }, paths.length + ' files · pick one'));
         const fp = st.file, img = /\/(png|jpe?g|gif|webp|svg|ico)$/.test(fp);
         const rawUrl = API + '/raw/' + d.desk + fp + (st.rev ? '?rev=' + st.rev : '');
         clear(view, h('div', { class: 'empty' }, 'Loading'));
-        if (img) return clear(view, h('div', { class: 'fhead' }, h('span', { class: 'mono grow' }, fp), h('a', { class: 'btn', href: rawUrl, target: '_blank' }, icon('pop'), 'Raw')),
+        if (img) return clear(view, h('div', { class: 'fhead' }, h('span', { class: 'mono grow ell', title: fp }, fp), E.buttons(fp, null, st.rev), h('a', { class: 'btn', href: rawUrl, target: '_blank' }, icon('pop'), 'Raw')),
           h('div', { class: 'scroll', style: { display: 'grid', placeItems: 'center', background: 'repeating-conic-gradient(#111 0 25%, #161616 0 50%) 0 0/16px 16px' } }, h('img', { src: rawUrl, style: { maxWidth: '90%', maxHeight: '90%' } })));
         let f;
         try { f = await api('/file/' + d.desk + fp + (st.rev ? '?rev=' + st.rev : '')); } catch { return clear(view, h('div', { class: 'empty' }, 'Could not read file')); }
         if (st.file !== fp) return;
         const head = h('div', { class: 'fhead' }, h('span', { class: 'mono grow ell', title: fp }, fp + (st.rev ? '  @ rev ' + st.rev : '')), h('span', { class: 'mono dim' }, bytes(f.bytes)),
-          f.text != null ? copyBtn(f.text) : null);
+          f.text != null ? copyBtn(f.text) : null, E.buttons(fp, f, st.rev));
         if (f.binary) return clear(view, head, h('div', { class: 'empty' }, 'Binary · ' + bytes(f.bytes)));
         clear(view, head, h('div', { class: 'scroll' }, codeBlock(f.text, fp)));
       };
@@ -1760,6 +1798,7 @@ VIEWS.explorer = (root, w) => {
         const fl = (cls, sign, arr, rev) => arr.map(p => h('div', { class: 'tn', onclick: () => { st.tab = 'files'; st.rev = rev === hist.rev ? null : rev; st.file = p; drawMain(); } }, h('span', { class: cls }, sign), p));
         clear(right, h('div', { class: 'pad' },
           h('div', { class: 'row', style: { marginBottom: '10px' } }, h('b', null, 'Revision ' + n), h('span', { class: 'dim' }, fmtDate(df.date)), h('span', { class: 'grow' }),
+            n > 1 ? h('button', { class: 'btn', title: 'Undo this revision', onclick: () => undoRev(d, df, n, () => { for (const k of ['d:' + d.desk, 'h:' + d.desk, 't:' + d.desk + ':null']) delete cache[k]; st.diffRev = 'latest'; loadDesks(); drawMain(); }) }, icon('undo'), 'Undo') : null,
             h('span', { class: 'mono diff-a' }, '+' + df.added.length), h('span', { class: 'mono diff-c' }, '~' + df.changed.length), h('span', { class: 'mono diff-r' }, '−' + df.removed.length)),
           h('div', { class: 'tree' }, fl('diff-a', '+', df.added, n), fl('diff-c', '~', df.changed, n), fl('diff-r', '−', df.removed, n - 1)),
           !df.added.length && !df.changed.length && !df.removed.length ? h('div', { class: 'empty' }, 'No file changes (merge or metadata only)') : null));
@@ -1767,7 +1806,7 @@ VIEWS.explorer = (root, w) => {
       drawRevs(); drawDiff();
     },
   };
-  w.onOpts = o => { if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; if (o.diffRev) st.diffRev = o.diffRev; drawList(); showSel(); drawMain(); };
+  w.onOpts = o => { if (o.desk && !dropEdit(st)) return; if (o.desk) { st.desk = o.desk; st.file = null; st.rev = null; st.diffRev = null; } if (o.tab) st.tab = o.tab; if (o.diffRev) st.diffRev = o.diffRev; drawList(); showSel(); drawMain(); };
   const off = on('desks', () => { drawList(); delete cache['d:' + st.desk]; });
   drawList(); showSel(); drawMain();
   return () => off();
@@ -1912,7 +1951,7 @@ async function pollTreaties(s) {
 VIEWS.monitor = root => {
   const pane = h('div', { class: 'pane' });
   root.append(pane);
-  const t0 = Date.now();
+  const t0 = Date.now(), mem = memoryPanel();
   const draw = () => {
     const v = S.vitals;
     if (!v) return clear(pane, h('div', { class: 'empty' }, 'Loading'));
@@ -1942,6 +1981,7 @@ VIEWS.monitor = root => {
           kvf('%base', h('span', { class: 'mono', title: v.baseHash }, shortHash(v.baseHash) + ' · rev ' + v.baseRev)),
           kvf('Updates', v.baseSync ? h('span', { class: 'mono' }, 'from ' + v.baseSync) : h('span', { class: 'warn' }, 'no OTA source for %base')),
           kvf('Page up', h('span', { class: 'mono' }, Math.floor(up / 3600) + 'h ' + pad2(Math.floor(up / 60) % 60) + 'm')))),
+      mem,
       h('div', { class: 'pad', style: { paddingTop: 0 } }, h('div', { class: 'lbl sec' }, 'Desks')),
       h('table', { class: 't mon' },
         h('thead', null, h('tr', null, ['Desk', 'Status', 'Source', 'Agents', 'Hash'].map(x => h('th', null, x)))),
@@ -2452,6 +2492,7 @@ async function boot() {
   setInterval(needData, 60000);
   addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) { w.loose = false; place(w); } applyMode(); }, 80));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVitals(); loadHark(); loadDesks(); } });
+  addEventListener('beforeunload', e => { if ([...WM.wins.values()].some(w => w.dirty && w.dirty())) e.preventDefault(); });
   addEventListener('beforeunload', () => { persistWindows(); try { localStorage.setItem('vantage-layout', JSON.stringify(S.L)); } catch { } });
 }
 boot();
