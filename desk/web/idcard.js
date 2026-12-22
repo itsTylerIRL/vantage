@@ -88,7 +88,7 @@ VIEWS.idcard = (root, w) => {
     const m = IDC.mine;
     if (!IDC.ok) return clear(pane, h('div', { class: 'empty' }, 'ID, by ~nolset: an identity card kept on your ship', h('div', { style: { marginTop: '10px' } }, h('button', { class: 'btn pri', onclick: async e => { e.target.disabled = true; e.target.textContent = 'Installing'; try { await post('/install/~nolset/id'); [4e3, 1e4, 2e4, 4e4, 8e4].forEach(x => setTimeout(loadDesks, x)); } catch { toast('Could not install', 'bad'); draw(); } } }, 'Install'))));
     if (!split.isConnected) clear(pane, split);
-    if (!m) return clear(main, h('div', { class: 'empty' }, 'Loading'));
+    if (!m) return clear(main, busy());
     if (st.who && !st.asked) { st.asked = true; idFetch(st.who); }
     const mut = new Set(m.mutual), offers = new Set(m.offers.map(o => o.who)), inbox = new Map(m.inbox.map(i => [i.who, i])), blocked = new Set(m.blocked), allowed = new Set(m.allowed);
     const others = [...new Set([...inbox.keys(), ...m.mutual, ...offers, ...m.allowed, ...Object.keys(IDC.book), ...(st.who ? [st.who] : [])])];

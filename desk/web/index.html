@@ -11,11 +11,157 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="preload" href="/apps/vantage/fonts/jetbrains.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/apps/vantage/style.css">
+<style>
+  html, body { background: #000; }
+  #boot { position: fixed; inset: 0; z-index: 99999; background: #000; transition: opacity .45s; }
+  #boot.out { opacity: 0; pointer-events: none; }
+  #boot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
 </head>
 <body class="wall-isoline">
 <div id="root"></div>
+<div id="boot"></div>
+<script>
+/* the start-up screen and the one shown while a window loads. it lives in the page
+   itself so it can draw before any other file has arrived. everything is on a
+   canvas: no elements change, so it can't get in the way of a tap */
+'use strict';
+const LOADER = (() => {
+  const TAU = Math.PI * 2, still = matchMedia('(prefers-reduced-motion: reduce)');
+  let acc = [139, 233, 253], motion = true;
+  try { // your accent, before the ship has answered
+    const p = JSON.parse(localStorage.getItem('vantage-layout')).prefs, m = /^#(..)(..)(..)$/.exec(p.accent);
+    if (m) acc = m.slice(1).map(x => parseInt(x, 16));
+    motion = p.motion !== false;
+  } catch { }
+  const VIO = [189, 147, 249];
+  const mix = (k, a) => { k = Math.max(0, Math.min(1, k)); return `rgba(${acc.map((x, i) => Math.round(x + (VIO[i] - x) * k))},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };
+  const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
+  const hash = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+  const noise = (x, y) => { // smooth value noise
+    const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, s = u * u * (3 - 2 * u), r = v * v * (3 - 2 * v), g = (a, b) => hash(a + b * 57);
+    return (g(i, j) * (1 - s) + g(i + 1, j) * s) * (1 - r) + (g(i, j + 1) * (1 - s) + g(i + 1, j + 1) * s) * r;
+  };
+  const DOTS = [...Array(520)].map((_, i) => { const y = 1 - (i + .5) / 260, r = Math.sqrt(1 - y * y), a = i * 2.399963; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
+  const SYL = 'zod nec bud wes sev per sut let ful pen syt dur wep ser wyl sun ryp syx dyr nup heb peg lup dep dys put lug hec ryt tyv'.split(' ');
+
+  const SCENES = {
+    // a planet of ships, pinging each other
+    globe(c, w, h, t, o) {
+      const R = Math.min(w, h) * .32, cx = w / 2, cy = h / 2, sa = Math.sin(t * .35), ca = Math.cos(t * .35), st = .39, ct = .92, out = o.out || 0;
+      const at = ([x, y, z], k) => { const X = x * ca + z * sa, Z = z * ca - x * sa; return [cx + X * R * k, cy + (y * ct - Z * st) * R * k, y * st + Z * ct]; };
+      DOTS.forEach((d, i) => {
+        const k = o.boot ? 1 + (1 - ease((t - hash(i) * .5) / .9)) * (1.5 + hash(i + 9) * 3) + out * out * (1 + hash(i) * 5) : 1, [x, y, z] = at(d, k);
+        const tw = .75 + .25 * Math.sin(t * 2 + i), s = 1 + (z + 1) * .55;
+        c.fillStyle = mix((d[1] + 1) / 2, (.1 + (z + 1) * .4) * tw); c.fillRect(x - s / 2, y - s / 2, s, s);
+      });
+      for (let n = 0; n < 7; n++) {
+        const T = t * .55 + n * .37, g = Math.floor(T), f = T - g, a = DOTS[Math.floor(hash(g * 7 + n) * 520)], b = DOTS[Math.floor(hash(g * 13 + n * 3) * 520)];
+        const fade = Math.sin(f * Math.PI) * (o.boot ? ease(t - 1) : 1) * (1 - out); let p = null;
+        for (let i = 0; i <= 26; i++) {
+          const u = i / 26, m = a.map((x, k) => x + (b[k] - x) * u), l = Math.hypot(...m) || 1, q = at(m.map(x => x / l), 1 + Math.sin(u * Math.PI) * .28);
+          if (p) { const hot = Math.max(0, 1 - Math.abs(u - f * 1.15) * 7); c.strokeStyle = mix(n / 7, (.12 + hot) * fade * (q[2] > -.2 ? 1 : .2)); c.lineWidth = 1 + hot; c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke(); }
+          p = q;
+        }
+      }
+    },
+    // signal ridges
+    ridges(c, w, h, t, o) {
+      const N = 26, W = Math.min(w * .8, 560), H = Math.min(h * .62, 380), x0 = (w - W) / 2, y0 = (h - H) / 2 + 24;
+      for (let r = 0; r < N; r++) {
+        const y = y0 + H * r / N; c.beginPath();
+        for (let i = 0; i <= 90; i++) {
+          const u = i / 90, e = Math.exp(-(((u - .5) * 4.2) ** 2)), v = noise(u * 9 + r * 1.7, t * .9 + r * .31) ** 2 * e * H * .34 + noise(u * 40, r + t * 2) * 2;
+          c[i ? 'lineTo' : 'moveTo'](x0 + u * W, y - v);
+        }
+        c.fillStyle = o.bg; c.fill(); c.strokeStyle = mix(r / N, .25 + .75 * r / N); c.lineWidth = 1.2; c.stroke();
+      }
+    },
+    // a sweep across nearby ships
+    radar(c, w, h, t) {
+      const R = Math.min(w, h) * .36, cx = w / 2, cy = h / 2, s = t * 1.7 % TAU;
+      c.lineWidth = 1;
+      for (let i = 1; i < 6; i++) { c.strokeStyle = mix(0, .1 + (i === 5) * .22); c.beginPath(); c.arc(cx, cy, R * i / 5, 0, TAU); c.stroke(); }
+      for (let i = 0; i < 72; i++) { const a = i / 72 * TAU, l = i % 6 ? 3 : 8; c.strokeStyle = mix(0, i % 6 ? .2 : .5); c.beginPath(); c.moveTo(cx + Math.cos(a) * (R + 4), cy + Math.sin(a) * (R + 4)); c.lineTo(cx + Math.cos(a) * (R + 4 + l), cy + Math.sin(a) * (R + 4 + l)); c.stroke(); }
+      for (let i = 0; i < 40; i++) { c.fillStyle = mix(i / 40, .16 * (1 - i / 40) ** 2); c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, s - (i + 1) * .03, s - i * .03 + .004); c.fill(); }
+      c.strokeStyle = mix(0, .9); c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(s) * R, cy + Math.sin(s) * R); c.stroke();
+      c.font = '9px "JetBrains Mono", monospace'; c.textAlign = 'left';
+      for (let i = 0; i < 16; i++) {
+        const a = hash(i) * TAU, turn = Math.floor((t * 1.7 - a) / TAU); if (turn < 0) continue;
+        const d = (.18 + .78 * hash(i * 3 + turn)) * R, age = ((s - a) % TAU + TAU) % TAU / TAU, k = (1 - age) ** 2, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+        c.fillStyle = mix(hash(i), k); c.beginPath(); c.arc(x, y, 2.2, 0, TAU); c.fill();
+        c.strokeStyle = mix(hash(i), k * .5); c.beginPath(); c.arc(x, y, 3 + age * 22, 0, TAU); c.stroke();
+        if (i % 3 === 0 && R > 90) { c.fillStyle = mix(0, k * .8); c.fillText('~' + SYL[Math.floor(hash(i + turn * 5) * SYL.length)], x + 7, y - 5); }
+      }
+    },
+    // falling down a well of hexagons
+    well(c, w, h, t) {
+      const R = Math.min(w, h) * .5, cx = w / 2 + Math.sin(t * .7) * 14, cy = h / 2 + Math.cos(t * .5) * 10, N = 24;
+      for (let i = 0; i < N; i++) {
+        const z = ((i - t * 2.4) % N + N) % N / N, r = R * .055 / (z + .055), a = z * 3.2 + t * .25, k = Math.min(1, (1 - z) * 1.3) * Math.min(1, z * 9), n = 6, p = [];
+        for (let j = 0; j < n; j++) p.push([cx + (w / 2 - cx) * (1 - z) + Math.cos(a + j / n * TAU) * r, cy + (h / 2 - cy) * (1 - z) + Math.sin(a + j / n * TAU) * r]);
+        c.strokeStyle = mix(z * 1.2, k * .75); c.lineWidth = .8 + (1 - z) * 1.2; c.beginPath(); p.forEach((q, j) => c[j ? 'lineTo' : 'moveTo'](...q)); c.closePath(); c.stroke();
+        const q = p[Math.floor(hash(i) * n)]; c.fillStyle = mix(1 - z, k); c.beginPath(); c.arc(q[0], q[1], 1 + (1 - z) * 2.5, 0, TAU); c.fill();
+      }
+    },
+  };
+  const names = Object.keys(SCENES);
+  let turn = Math.floor(Math.random() * names.length), born = -1e9;
+  const next = () => { const n = performance.now(); if (n - born > 2500) turn = (turn + 1) % names.length; born = n; return names[turn]; }; // a pane redrawn while it loads keeps its scene
+
+  /* draw into el until it leaves the page */
+  function run(el, o = {}) {
+    const cv = document.createElement('canvas'), c = cv.getContext('2d'), scene = SCENES[o.scene || next()], t0 = performance.now(), base = o.boot ? 0 : 3 + hash(turn) * 5;
+    el.append(cv); if (!c) return;
+    let last = 0, seen = false;
+    const frame = now => {
+      if (!cv.isConnected) { if (!seen && now - t0 < 2000) requestAnimationFrame(frame); return; }
+      seen = true;
+      const w = cv.clientWidth, h = cv.clientHeight, calm = !motion || still.matches;
+      if (w && h && now - last > 24) {
+        last = now;
+        const d = Math.min(2, devicePixelRatio || 1), W = Math.round(w * d), H = Math.round(h * d);
+        if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+        c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
+        const t = calm ? 4 : Math.max(0, now - t0) / 1000 + base;
+        scene(c, w, h, t, { bg: '#000', ...o, out: calm ? 0 : o.out ? o.out() : 0 });
+        if (o.over) o.over(c, w, h, t);
+      }
+      setTimeout(() => requestAnimationFrame(frame), calm ? 250 : 0);
+    };
+    requestAnimationFrame(frame);
+  }
+  return { run, mix, ease, tint(rgb, m) { acc = rgb; motion = m; } };
+})();
+
+const BOOT = (() => {
+  const el = document.getElementById('boot'), t0 = performance.now(), log = [];
+  let end = 0;
+  const over = (c, w, h, t) => {
+    const { mix, ease } = LOADER, fade = end ? 1 - Math.min(1, (performance.now() - end) / 350) : 1;
+    // the mark draws itself in the middle of the globe
+    const s = Math.min(w, h) * .0065, X = x => w / 2 + (x - 12) * s, Y = y => h / 2 + (y - 12) * s, a = ease((t - .15) / .5), b = ease((t - .45) / .5);
+    c.lineWidth = 2.4 * s; c.lineCap = 'butt'; c.lineJoin = 'miter'; c.shadowColor = mix(0, .9); c.shadowBlur = 18; c.strokeStyle = mix(0, fade);
+    if (a > 0) { c.beginPath(); c.moveTo(X(3), Y(4)); c.lineTo(X(3 + 9 * a), Y(4 + 17 * a)); if (b > 0) c.lineTo(X(12 + 9 * b), Y(21 - 17 * b)); c.stroke(); }
+    c.shadowColor = mix(1, .9); c.fillStyle = mix(1, fade); c.beginPath(); c.arc(X(12), Y(4), 2 * s * ease((t - .8) / .35), 0, 7); c.fill(); c.shadowBlur = 0;
+    // what has answered so far
+    c.font = '10px "JetBrains Mono", ui-monospace, monospace'; c.textAlign = 'left';
+    log.forEach((l, i) => { const n = Math.floor((performance.now() - l.at) / 9); c.fillStyle = mix(0, (i === log.length - 1 ? .9 : .45) * fade); c.fillText(l.text.slice(0, n), 28, h - 30 - (log.length - 1 - i) * 15, w - 56); });
+    // corner brackets, like the desktop's
+    c.strokeStyle = mix(0, .5 * fade); c.lineWidth = 1; const k = 14 * ease(t / .6), m = 12.5;
+    for (const [x, y, dx, dy] of [[m, m, 1, 1], [w - m, m, -1, 1], [m, h - m, 1, -1], [w - m, h - m, -1, -1]]) { c.beginPath(); c.moveTo(x + dx * k, y); c.lineTo(x, y); c.lineTo(x, y + dy * k); c.stroke(); }
+  };
+  LOADER.run(el, { scene: 'globe', boot: true, over, out: () => end ? Math.min(1, (performance.now() - end) / 450) : 0 });
+  const go = () => { if (end) return; end = performance.now(); el.classList.add('out'); setTimeout(() => el.remove(), 500); };
+  setTimeout(go, 15e3); // whatever happens, never stay in the way
+  el.addEventListener('click', go);
+  return { say(text) { log.push({ text, at: performance.now() }); }, done() { setTimeout(go, Math.max(0, 1300 - (performance.now() - t0))); } }; // long enough to see the mark land
+})();
+BOOT.say('vantage');
+</script>
+<link rel="stylesheet" href="/apps/vantage/style.css">
 <script src="/apps/vantage/app.js"></script>
+<script src="/apps/vantage/feed.js"></script>
 <script src="/apps/vantage/files.js"></script>
 <script src="/apps/vantage/terminal.js"></script>
 <script src="/apps/vantage/storage.js"></script>

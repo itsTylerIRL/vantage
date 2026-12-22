@@ -34,6 +34,9 @@
 ::    GET   /api/root                whether we serve /, and who has it now
 ::    POST  /api/root                <- {on: bool, guest: '/path' or ''}
 ::
+::    /logs, over an eyre channel  what arvo prints (dill's log stream), as
+::                                   json strings, for the line in the header
+::
 ::  serving /: when on, we bind / and keep it (other apps like %docket
 ::  take it back when they reload, so we check every five minutes).  you
 ::  are sent to /apps/vantage; anyone else to .guest, or to the login page.
@@ -150,7 +153,10 @@
   |=  =path
   ^-  (quip card _this)
   ?:  ?=([%http-response @ ~] path)  `this
-  (on-watch:def path)
+  ?.  ?=([%logs ~] path)  (on-watch:def path)
+  ?>  =(our.bowl src.bowl)
+  :_  this
+  [%pass /logs %arvo %d %logs `~]~
 ::
 ++  on-agent
   |=  [=wire =sign:agent:gall]
@@ -179,6 +185,18 @@
       [%mass ~]
     ?.  ?=([%dill %meme *] sign-arvo)  `this
     `this(busy |, mass `[now.bowl (en:json:html (quacs-json:hc p.sign-arvo))])
+  ::
+  ::  dill printed something: tell the pages, or stop listening if there are
+  ::  none.  this must not crash: the crash would be printed, and come back here
+  ::
+      [%logs ~]
+    ?.  ?=([%dill %logs *] sign-arvo)  `this
+    :_  this
+    ?.  (lien ~(val by sup.bowl) |=([@ p=path] =(/logs p)))
+      [%pass /logs %arvo %d %logs ~]~
+    =/  txt  (mule |.((told-text:hc told.sign-arvo)))
+    ?:  ?=(%| -.txt)  ~
+    [%give %fact ~[/logs] %json !>(`json`s+p.txt)]~
   ::
   ::  the bucket answered: pass it on to the page that asked
   ::
@@ -362,7 +380,7 @@
     ?:  =([~ %css] ext.rl)
       [(give (respond 'text/css' (file /web/widget/css))) state]
     [(give (respond 'text/javascript' (file /web/widget/js))) state]
-      [?(%terminal %storage %idcard %files) ~]
+      [?(%terminal %storage %idcard %files %feed) ~]
     [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
@@ -778,6 +796,15 @@
     ~|  "not a valid .{(trip m)} file"
     (.^(tube:clay %cc (weld (dp d ~) /mime/[m])) !>(mime))
   ?:(here [%mut cage] [%ins cage])
+::
+++  told-text
+  |=  =told:dill
+  ^-  @t
+  ?-  -.told
+    %text  (end [3 20.000] (crip p.told))
+    %talk  (tang-text p.told)
+    %crud  (tang-text [leaf+(trip p.told) (flop q.told)])
+  ==
 ::
 ++  tang-text
   |=  t=tang

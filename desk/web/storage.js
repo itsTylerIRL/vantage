@@ -126,7 +126,7 @@ VIEWS.storage = (root, w) => {
       rowOf.clear(); fs.forEach(f => rowOf.set(f, row(f)));
       clear(list, st.err ? h('div', { class: 'banner' }, st.err, h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => load() }, 'Retry')) : null,
         ds.map(d => h('div', { class: 'ob', onclick: () => go(d) }, icon('folder', 'acc'), h('span', { class: 'grow ell' }, d.slice(st.prefix.length)))), [...rowOf.values()],
-        st.busy ? h('div', { class: 'empty' }, 'Loading') : !ds.length && !fs.length && !st.err ? h('div', { class: 'empty' }, 'Empty') : null,
+        st.busy ? busy() : !ds.length && !fs.length && !st.err ? h('div', { class: 'empty' }, 'Empty') : null,
         st.next && !st.busy ? h('button', { class: 'btn older', onclick: () => load(true) }, 'More') : null);
       drawBulk();
     };
@@ -170,7 +170,7 @@ VIEWS.storage = (root, w) => {
       h('div', { class: 'row', style: { marginTop: '8px' } }, inp('bucket', 'bucket name'), h('button', { class: 'btn', onclick: () => { const x = f.bucket.trim(); if (x) run([{ 'add-bucket': x }, ...(c.currentBucket ? [] : [{ 'set-current-bucket': x }])]); } }, icon('plus'), 'Add')))));
   };
   const draw = () => {
-    if (!st.cfg) return clear(pane, h('div', { class: 'empty' }, st.err || 'Loading'));
+    if (!st.cfg) return clear(pane, st.err ? h('div', { class: 'empty' }, st.err) : busy());
     const at = scrollOf(pane), b = h('div', { class: 'main' });
     clear(pane, h('div', { class: 'tabs' }, ['files', 'settings'].map(x => h('button', { class: 'tab' + (st.tab === x ? ' on' : ''), onclick: () => { st.tab = x; st.form = null; draw(); } }, x))), b);
     (st.tab === 'files' ? filesTab : settingsTab)(b); at();

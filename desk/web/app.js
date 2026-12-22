@@ -346,6 +346,7 @@ const yarnPlain = y => (y.con || []).map(c => typeof c === 'string' ? c : c.ship
 function notify(y) {
   const desk = yarnDesk(y), p = S.L.prefs;
   if (desk === 'groups' && typeof lastHarkGroups !== 'undefined') lastHarkGroups = Date.now();
+  if (!isMuted(desk)) feedAdd(yarnPlain(y), 'note');
   if (p.dnd || isMuted(desk)) return;
   richToast(S.byDesk[desk] ? desk : 'sys:monitor', yarnText(y), () => openYarn(y), null, 7000);
   if (p.sysnote && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
@@ -381,12 +382,14 @@ const CH = (() => {
     if (!ship()) { timer = setTimeout(open, 2000); return; }
     uid = Date.now() + '-' + rid(); acked = 0;
     try {
-      const r = await put(subs.filter(s => !s.dead).map(subAct));
+      const first = subs.filter(s => !s.dead), r = await put(first.map(subAct));
       if (!r.ok) throw 0;
       es = new EventSource('/~/channel/' + uid, { withCredentials: true });
       es.onopen = () => { live = true; retry = 0; emit('live'); };
       es.onmessage = msg;
       es.onerror = fail;
+      const late = subs.filter(s => !s.dead && !first.includes(s)); // asked for while we were connecting
+      if (late.length) put(late.map(subAct)).catch(fail);
     } catch { fail(); }
   }
   function msg(e) {
@@ -670,15 +673,26 @@ function openWin(spec) {
   renderTasks();
   return w;
 }
+/* something to watch while an app loads, over its (white) frame */
+function cover(w) {
+  if (w.uncover) return;
+  const el = h('div', { class: 'cover' }, h('span', null, winTitle(w))), t0 = performance.now();
+  LOADER.run(el); w.body.append(el);
+  const late = setTimeout(() => w.uncover && w.uncover(), 20e3);
+  w.uncover = () => { // no shorter than a blink, or a quick app just flashes
+    w.uncover = null; clearTimeout(late);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, Math.max(0, 500 - (performance.now() - t0)));
+  };
+}
+const busy = () => { const el = h('div', { class: 'busy' }); LOADER.run(el); return el; };
 function mountContent(w) {
   if (w.kind === 'app') {
     const a = appInfo(w.desk);
     const url = w.url || (a && a.href) || '/apps/' + w.desk + '/';
-    const ld = h('div', { class: 'loading' }, 'LOADING ' + w.desk.toUpperCase());
     const fr = h('iframe', { src: url, allow: 'clipboard-read; clipboard-write; fullscreen; autoplay; microphone; camera; geolocation; display-capture' });
-    fr.addEventListener('load', () => { ld.remove(); hookFrame(w, fr); });
+    fr.addEventListener('load', () => { w.uncover && w.uncover(); hookFrame(w, fr); });
     w.frame = fr;
-    add(w.body, ld, fr);
+    add(w.body, fr); cover(w);
   } else {
     const view = VIEWS[w.kind];
     w.cleanup = view ? view(w.body, w) : null;
@@ -745,7 +759,7 @@ function closeWin(w) {
 function popOut(w) { const a = appInfo(w.desk); window.open(w.url || (a && a.href), '_blank', 'noopener'); }
 function fullscreen(w) { (w.el.requestFullscreen ? w.el.requestFullscreen() : Promise.reject()).catch(() => toggleMax(w)); }
 function reloadWin(w) {
-  if (w.frame) { try { w.frame.contentWindow.location.reload(); } catch { w.frame.src = w.frame.src; } }
+  if (w.frame) { cover(w); try { w.frame.contentWindow.location.reload(); } catch { w.frame.src = w.frame.src; } }
   else { if (w.cleanup) w.cleanup(); w.body.replaceChildren(); mountContent(w); }
 }
 function winMenu(w, x, y) {
@@ -997,7 +1011,6 @@ function renderTray() {
       icon(p.dnd ? 'moon' : 'bell'), (() => { const n = Object.values(unreadBy()).reduce((a, b) => a + b, 0); return n ? h('span', { class: 'badge' + (p.dnd ? ' z' : '') }, n > 99 ? '99+' : n) : null; })()),
     h('button', { class: 'hb', id: 'ccbtn', title: 'Control centre', onclick: e => ccPanel(e.currentTarget) }, icon('sliders')),
     h('button', { class: 'hb', id: 'clkbtn', onclick: e => clockPanel(e.currentTarget) },
-      S.L.clocks.slice(0, 2).map(c => h('span', { class: 'clk2', 'data-tz': c.tz, 'data-lbl': c.label }, '')),
       h('span', { class: 'clk', id: 'mainclk' }, '')));
   tickClocks();
   if (NET.authLost && !$('#authban')) $('#work').prepend(h('div', { class: 'banner', id: 'authban', style: { position: 'absolute', left: 0, right: 0, top: 0, zIndex: 8900 } },
@@ -1008,7 +1021,6 @@ function tickClocks() {
   const now = new Date(), p = S.L.prefs;
   const mc = $('#mainclk');
   if (mc) mc.textContent = inMobile() ? fmtTime(now, undefined, false, p.h24) : now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }) + '  ' + fmtTime(now, undefined, p.seconds, p.h24);
-  $$('.clk2').forEach(e => { const w = e.dataset.lbl.split(/\s+/); e.textContent = (w.length > 1 ? w.map(x => x[0]).join('') : w[0].slice(0, 3)).toUpperCase() + ' ' + fmtTime(now, e.dataset.tz, false, true); });
   $$('[data-tick]').forEach(e => { const tz = e.dataset.tick || undefined; e.textContent = fmtTime(now, tz, e.dataset.s === '1', p.h24); });
 }
 function netPanel(btn) {
@@ -1150,11 +1162,28 @@ function ccPanel(btn) {
   popUnder(btn, el);
 }
 function clockPanel(btn) {
+  let off = 0;
+  const cal = h('div', { class: 'cal' });
+  const go = n => { off = n; draw(); };
+  const draw = () => {
+    const now = new Date(), d = new Date(now.getFullYear(), now.getMonth() + off, 1);
+    const days = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    clear(cal,
+      h('div', { class: 'calh' },
+        h('button', { class: 'btn ib', title: 'Previous month', onclick: () => go(off - 1) }, '‹'),
+        h('button', { class: 'calm grow', title: 'Today', onclick: () => go(0) }, d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+        h('button', { class: 'btn ib', title: 'Next month', onclick: () => go(off + 1) }, '›')),
+      h('div', { class: 'calg' },
+        [...Array(7)].map((_, i) => h('span', { class: 'faint' }, new Date(2023, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }))),
+        [...Array(42)].map((_, i) => { // always six rows, so the panel doesn't jump
+          const n = i - d.getDay() + 1, c = new Date(d.getFullYear(), d.getMonth(), n);
+          return h('span', { class: n < 1 || n > days ? 'out' : !off && n === now.getDate() ? 'today' : '' }, c.getDate());
+        })));
+  };
+  draw();
   const now = new Date(), p = S.L.prefs;
-  const el = h('div', { class: 'pop', style: { width: '270px' } },
-    h('div', { class: 'pad' },
-      h('div', { class: 'bigclk', 'data-tick': '', 'data-s': '1' }, fmtTime(now, undefined, true, p.h24)),
-      h('div', { class: 'dim', style: { margin: '4px 0 10px' } }, now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })),
+  const el = h('div', { class: 'pop', id: 'clkpop', style: { width: '270px' } },
+    h('div', { class: 'pad' }, cal,
       S.L.clocks.map(c => h('div', { class: 'tzrow' }, h('span', { class: 'n' }, c.label), h('span', { class: 'o' }, tzOffset(c.tz)), h('span', { class: 't', 'data-tick': c.tz }, fmtTime(now, c.tz, false, p.h24))))),
     h('div', { class: 'ph', style: { borderTop: '1px solid var(--line)', borderBottom: 0 } }, h('button', { class: 'btn', onclick: () => { closePop(); openSys('settings', { sec: 'clocks' }); } }, icon('gear'), 'Edit clocks')));
   popUnder(btn, el);
@@ -1189,6 +1218,7 @@ function applyTheme(accent) {
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
   applyTheme(p.accent);
+  LOADER.tint(hexRgb(p.accent), p.motion !== false);
   WALLS.forEach(w => b.classList.remove('wall-' + w));
   const wall = WALLS.includes(p.wall) ? p.wall : 'isoline';
   b.classList.add('wall-' + wall);
@@ -1680,7 +1710,7 @@ VIEWS.explorer = (root, w) => {
   const drawMain = async () => {
     const my = ++drawId;
     const d0 = S.byDesk[st.desk];
-    clear(main, h('div', { class: 'empty' }, 'Loading %' + st.desk));
+    clear(main, busy());
     let d;
     try { d = await get('d:' + st.desk, '/desk/' + st.desk); } catch { if (my === drawId) clear(main, h('div', { class: 'empty' }, 'Could not read %' + st.desk)); return; }
     if (my !== drawId) return;
@@ -1802,7 +1832,7 @@ VIEWS.explorer = (root, w) => {
         if (!st.file) return clear(view, h('div', { class: 'empty' }, paths.length + ' files · pick one'));
         const fp = st.file, img = /\/(png|jpe?g|gif|webp|svg|ico)$/.test(fp);
         const rawUrl = API + '/raw/' + d.desk + fp + (st.rev ? '?rev=' + st.rev : '');
-        clear(view, h('div', { class: 'empty' }, 'Loading'));
+        clear(view, busy());
         if (img) return clear(view, h('div', { class: 'fhead' }, h('span', { class: 'mono grow ell', title: fp }, fp), E.buttons(fp, null, st.rev), h('a', { class: 'btn', href: rawUrl, target: '_blank' }, icon('pop'), 'Raw')),
           h('div', { class: 'scroll', style: { display: 'grid', placeItems: 'center', background: 'repeating-conic-gradient(#111 0 25%, #161616 0 50%) 0 0/16px 16px' } }, h('img', { src: rawUrl, style: { maxWidth: '90%', maxHeight: '90%' } })));
         let f;
@@ -1833,7 +1863,7 @@ VIEWS.explorer = (root, w) => {
       const drawDiff = async () => {
         split.classList.toggle('det', !!st.diffRev);
         if (!st.diffRev) return clear(right, h('div', { class: 'empty' }, hist.rev + ' revisions · pick one to see what changed'));
-        clear(right, h('div', { class: 'empty' }, 'Comparing'));
+        clear(right, busy());
         const n = st.diffRev;
         let df; try { df = await get('df:' + d.desk + ':' + n, `/diff/${d.desk}/${n}`); } catch { return clear(right, h('div', { class: 'empty' }, 'Could not diff')); }
         if (st.diffRev !== n) return;
@@ -1996,7 +2026,7 @@ VIEWS.monitor = root => {
   const t0 = Date.now(), mem = memoryPanel();
   const draw = () => {
     const v = S.vitals;
-    if (!v) return clear(pane, h('div', { class: 'empty' }, 'Loading'));
+    if (!v) return clear(pane, busy());
     const kpi = (l, val, sub, sp) => h('div', { class: 'kpi' }, h('div', { class: 'lbl' }, l), h('div', { class: 'v' }, val, sub ? h('small', null, ' ' + sub) : null), sp || null);
     const up = Math.floor((Date.now() - t0) / 1000), at = scrollOf(pane);
     clear(pane, h('div', { class: 'scroll' },
@@ -2429,11 +2459,12 @@ function shell() {
       h('button', { class: 'hb', id: 'appname', onclick: e => appMenu(e.currentTarget) }, 'Desktop'),
       h('div', { class: 'sp' }),
       h('button', { class: 'hb', id: 'search', onclick: openLauncher }, icon('search'), h('span', null, 'Search'), h('kbd', null, 'Ctrl K')),
-      h('div', { class: 'sp' }),
+      h('button', { class: 'feed', id: 'feed', title: 'Ship log', onclick: e => feedPanel(e.currentTarget) }),
       h('div', { class: 'tray', id: 'tray' })),
     h('div', { id: 'work', oncontextmenu: deskMenu },
       h('div', { id: 'wall' }, h('span', { class: 'mark', style: { left: '12px', bottom: '8px' }, id: 'wallmark' }, 'VANTAGE')),
       h('div', { id: 'widgets' }),
+      h('button', { class: 'feed', id: 'mfeed', title: 'Ship log', onclick: e => feedPanel(e.currentTarget) }),
       h('div', { id: 'mhome' }),
       h('div', { id: 'ptr' }, icon('refresh')),
       h('div', { id: 'wins' }),
@@ -2484,12 +2515,18 @@ async function boot() {
   let L = null;
   try { L = JSON.parse(localStorage.getItem('vantage-layout') || 'null'); } catch { }
   try { const r = await api('/layout'); if (r) L = typeof r === 'string' ? JSON.parse(r) : r; } catch { }
+  BOOT.say('layout'); 
   S.L = Object.assign(defLayout(), L || {});
   S.L.prefs = Object.assign(defLayout().prefs, S.L.prefs || {});
   savedAt = S.L.at || 0;
   if (!(S.L.prefs.theme >= 3)) Object.assign(S.L.prefs, { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true }); // move older desktops onto the tylerirl theme
   applyPrefs();
-  await Promise.all([loadDesks(), loadVitals()]);
+  await Promise.all([
+    loadDesks().then(() => BOOT.say(S.desks.length + ' desks')),
+    loadVitals().then(() => { if (S.vitals) { BOOT.say(shortShip(S.vitals.ship)); BOOT.say(S.vitals.kernel.join(' ')); } }),
+  ]);
+  // the ship can answer before the scripts after this one (messages, terminal...) are in
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r));
   if (!L) { S.L.widgets = defWidgets(); saveLayout(); }
   S.L.pinned = S.L.pinned.filter(k => k.startsWith('sys:') || S.byDesk[k]);
   renderWidgets(); renderTasks(); renderTray(); loadAppWidgets();
@@ -2523,6 +2560,7 @@ async function boot() {
   on('hark', () => { renderTasks(); if (inMobile()) renderMobile(); });
   on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobile(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
   on('hark', renderTray); on('vitals', renderTray);
+  startFeed();
   setInterval(tickClocks, 1000);
   setInterval(loadVitals, 10000);
   setInterval(() => { if (!CH.live) loadDesks(); }, 20000);
@@ -2537,4 +2575,4 @@ async function boot() {
   addEventListener('beforeunload', e => { if ([...WM.wins.values()].some(w => w.dirty && w.dirty())) e.preventDefault(); });
   addEventListener('beforeunload', () => { persistWindows(); try { localStorage.setItem('vantage-layout', JSON.stringify(S.L)); } catch { } });
 }
-boot();
+boot().finally(BOOT.done);

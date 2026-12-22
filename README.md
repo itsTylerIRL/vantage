@@ -6,7 +6,7 @@ A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style insp
 
 - **Windows**: every app runs in a window you can move, resize, minimize, maximize, full-screen or pop out. Drag a window to an edge to snap it to half the screen, a corner for a quarter, or the top to maximize.
 - **Taskbar**: a start button (the launcher), pinned apps you can reorder by dragging, running windows, and show-desktop.
-- **Header**: a menu for the focused app, search (Ctrl K), and a tray. The tray holds blocked-kernel-update details, pals, a ship connection indicator with latency, notifications, a control centre and world clocks.
+- **Header**: a menu for the focused app, search (Ctrl K), and a tray. In front of the tray runs the ship's log, one line at a time; click it for the rest. The tray holds blocked-kernel-update details, pals, a ship connection indicator with latency, notifications, a control centre and the clock, which opens a calendar and your world clocks.
 - **Notifications**: live from %hark over an eyre channel. New ones pop up as banners (and as system notifications when Vantage is in the background, if you allow it). Unread counts show on taskbar and launcher icons. The notification center groups by app, with mark-read per item or app, per-app mute, and do not disturb.
 - **Updates**: apps updated over the air get a dot and a banner, with a "what changed" link to that revision's diff.
 - **Messages**: a built-in messenger on Tlon's own agents (%chat, %channels, %activity, %groups, %contacts), so it stays in sync with the Tlon apps. It covers DMs, group DMs, and group chat, notebook and gallery channels. Features: threads, reactions, unread counts synced with Tlon, inline images and link previews, DM and group invites, joining, creating and leaving groups, and banners for new messages.
@@ -19,6 +19,7 @@ A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style insp
 - **ID**: your [%id](https://github.com/GlueWear/id) card by ~nolset (`|install ~nolset %id`). See your card, make lines public or private, look up other ships, and offer, accept or end exchanges. New offers show a banner. Editing the card and live passes open the ID app.
 - **App Center**: install, suspend, revive, pause or resume OTA, and uninstall. You can also browse what any ship publishes (%treaty).
 - **System Monitor**: identity, kernel, peers, desks, agents and latency. Memory shows the runtime's own report, with buttons for `|pack` and `|meld`.
+- **Loading screens**: a start-up screen drawn by the page itself, and a scene (globe, ridges, radar or well) over each window until its app has loaded. They stand still when motion is off.
 - **Widgets**: clocks, ship vitals, notifications, notes, a calendar, and opt-in BTC/ETH (coingecko) and weather (open-meteo).
 - **Widgets from other apps**: any app can offer its own by adding one file to its desk. See [docs/WIDGETS.md](docs/WIDGETS.md).
 - **Private by default**: Vantage only talks to your ship. Fonts are bundled. Weather and markets stay off until you allow outside data, and weather has no default location.

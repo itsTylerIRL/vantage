@@ -492,7 +492,7 @@ VIEWS.messages = (root, w) => {
   function drawMain() {
     const my = ++drawId;
     const k = st.key;
-    if (!k) return clear(main, h('div', { class: 'empty', style: { margin: 'auto' } }, M.ready ? 'Pick a conversation' : 'Loading'));
+    if (!k) return clear(main, M.ready ? h('div', { class: 'empty', style: { margin: 'auto' } }, 'Pick a conversation') : busy());
     const kd = kindOf(k), c = M.convos[k];
     const g = isChan(k) && M.groups[groupOf(k)];
     const head = h('div', { class: 'mhead' },
@@ -505,7 +505,7 @@ VIEWS.messages = (root, w) => {
     const body = h('div', { class: 'mbody' });
     const thread = st.thread ? threadPane(k, st.thread) : null;
     clear(main, head, h('div', { class: 'mcols' }, h('div', { class: 'mcol' }, body, kd === 'chat' || kd === 'dm' || kd === 'club' ? composer(k) : null), thread));
-    if (!c || !c.loaded) return add(body, h('div', { class: 'empty' }, 'Loading'));
+    if (!c || !c.loaded) return add(body, busy());
     if (kd === 'diary') return notebook(body, k, c, my);
     if (kd === 'heap') return gallery(body, k, c, my);
     chatList(body, k, c);
