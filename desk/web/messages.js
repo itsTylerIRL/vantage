@@ -394,6 +394,7 @@ VIEWS.messages = (root, w) => {
   };
   const match = (k, extra = '') => !st.q || (convoTitle(k) + ' ' + k + ' ' + extra).toLowerCase().includes(st.q);
   const rec = k => (M.heads[k] && M.heads[k].recency) || 0;
+  let sideSig = null;
   function drawSide() {
     if (!M.ready) return clear(sideList, h('div', { class: 'empty' }, 'Loading'));
     const out = [];
@@ -427,7 +428,12 @@ VIEWS.messages = (root, w) => {
       if (!st.collapsed.has(f) || st.q) chans.forEach(n => out.push(row(n)));
     }
     if (out.length <= 1 && !direct.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
-    clear(sideList, out);
+    // facts come in all the time: leave the list alone unless it really changed
+    const sig = out.map(e => e.outerHTML).join('');
+    if (sig === sideSig) return;
+    sideSig = sig;
+    const at = sideList.scrollTop;
+    clear(sideList, out); sideList.scrollTop = at;
   }
   const grec = g => Math.max(0, ...Object.keys(g.channels || {}).map(rec));
   function secHead(id, title, un, g) {
@@ -473,6 +479,7 @@ VIEWS.messages = (root, w) => {
   let drawId = 0, scroller = null, stick = true;
   async function select(k, fresh) {
     if (st.key) M.open.delete(st.key);
+    stick = true; scroller = null; // open at the newest
     st.key = k; st.thread = null; w.opts = { key: k };
     M.open.add(k);
     watchKey();
@@ -516,11 +523,13 @@ VIEWS.messages = (root, w) => {
       list.append(msgEl(k, p, cont));
       prev = p;
     }
+    const keep = stick, at = scroller ? scroller._at || 0 : 0; // a redraw keeps your place
     body.append(list);
-    scroller = body;
-    const keep = stick;
-    requestAnimationFrame(() => { if (keep) body.scrollTop = body.scrollHeight; });
+    scroller = body; body._at = at;
+    requestAnimationFrame(() => { body.scrollTop = keep ? body.scrollHeight : at; });
     body.addEventListener('scroll', () => {
+      if (body !== scroller) return;
+      body._at = body.scrollTop;
       stick = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
       if (body.scrollTop < 40 && c.older && !c.busy) older();
     });

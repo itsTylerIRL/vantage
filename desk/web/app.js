@@ -477,7 +477,23 @@ const palsOnline = () => PALS.list.filter(p => PALS.st[p.ship] === 'online').len
 /* tiny pub/sub so open views redraw when data lands */
 const subs = {};
 const on = (ev, f) => { (subs[ev] = subs[ev] || new Set()).add(f); return () => subs[ev].delete(f); };
-const emit = ev => { (subs[ev] || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); };
+const emit = ev => { if (held('emit:' + ev, () => emit(ev))) return; (subs[ev] || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); };
+/* nothing redraws under a finger: iOS drops the tap if what it landed on is replaced,
+   or if new buttons appear, before the click. updates wait for the click, or a moment
+   after the finger lifts */
+const HOLD = { on: false, t: 0, q: new Map() };
+function held(key, f) { if (HOLD.on) HOLD.q.set(key, f); return HOLD.on; }
+function letGo() {
+  clearTimeout(HOLD.t); HOLD.on = false;
+  const fs = [...HOLD.q.values()]; HOLD.q.clear();
+  if (fs.length) setTimeout(() => fs.forEach(f => f()), 0);
+}
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  HOLD.on = true; clearTimeout(HOLD.t); HOLD.t = setTimeout(letGo, 5000);
+}, true);
+document.addEventListener('pointerup', e => { if (HOLD.on) { clearTimeout(HOLD.t); HOLD.t = setTimeout(letGo, 450); } }, true);
+for (const ev of ['pointercancel', 'click']) document.addEventListener(ev, () => { if (HOLD.on) letGo(); }, true);
 
 /* ================= toasts / menus / popups ================= */
 /* a banner with an app icon; click it to act on it */
@@ -552,6 +568,30 @@ document.addEventListener('pointerdown', e => {
   if (!popEl || popEl.contains(e.target) || (popOwner && popOwner.contains(e.target))) return;
   closePop();
   if (e.pointerType === 'touch') LP.eat = true; // a tap outside only dismisses
+}, true);
+/* backstop: a clean tap that never got its click (iOS decides some are hovers) gets one.
+   not on things the browser handles itself, and not for a touch that stops a scroll */
+const TAP = { x: 0, y: 0, at: 0, el: null, t: 0, scroll: 0, made: 0 };
+document.addEventListener('scroll', () => { TAP.scroll = Date.now(); TAP.el = null; clearTimeout(TAP.t); }, true);
+document.addEventListener('pointerdown', e => {
+  clearTimeout(TAP.t); TAP.el = null; TAP.made = 0;
+  if (e.pointerType !== 'touch' || !e.isPrimary || Date.now() - TAP.scroll < 150 || e.target.closest('a, input, textarea, select, label, iframe, video, audio')) return;
+  Object.assign(TAP, { x: e.clientX, y: e.clientY, at: Date.now(), el: e.target });
+}, true);
+document.addEventListener('pointercancel', () => { TAP.el = null; }, true);
+document.addEventListener('pointerup', e => {
+  const el = TAP.el; TAP.el = null;
+  if (!el || e.pointerType !== 'touch' || Date.now() - TAP.at > 450 || Math.hypot(e.clientX - TAP.x, e.clientY - TAP.y) > 10) return;
+  TAP.t = setTimeout(() => {
+    if (!el.isConnected) return;
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: TAP.x, clientY: TAP.y, view: window }));
+    TAP.made = Date.now();
+  }, 350);
+}, true);
+addEventListener('click', e => { // on window: before every other click handler
+  if (!e.isTrusted) return;
+  clearTimeout(TAP.t);
+  if (Date.now() - TAP.made < 700) { TAP.made = 0; e.preventDefault(); e.stopImmediatePropagation(); } // the real one, late
 }, true);
 async function confirmAct(msg) { return window.confirm(msg); }
 
@@ -667,6 +707,8 @@ function hookFrame(w, fr) {
 }
 function focusWin(w) {
   if (!w) { WM.focus = null; $$('.win.focused').forEach(e => e.classList.remove('focused')); renderTasks(); renderAppName(); if (inMobile()) renderMobile(); return; }
+  // already in front: every touch in a window comes through here, so change nothing
+  if (WM.focus === w && !w.min && w.el.classList.contains('focused') && (inMobile() || +w.el.style.zIndex === WM.z)) return;
   if (w.min) { w.min = false; }
   if (WM.focus !== w || +w.el.style.zIndex !== WM.z) { w.z = ++WM.z; }
   WM.focus = w;
@@ -830,7 +872,7 @@ function togglePin(k) {
 }
 let dragKey = null, UNREAD = {};
 function renderTasks() {
-  const box = $('#tasks'); if (!box) return;
+  const box = $('#tasks'); if (!box || held('tasks', renderTasks)) return;
   UNREAD = unreadBy();
   if (typeof msgUnreadTotal === 'function') UNREAD['sys:messages'] = msgUnreadTotal();
   const groups = new Map();
@@ -941,7 +983,7 @@ function appMenu(btn) {
   winMenu(w, r.left, r.bottom + 2);
 }
 function renderTray() {
-  const t = $('#tray'); if (!t) return;
+  const t = $('#tray'); if (!t || held('tray', renderTray)) return;
   const v = S.vitals, p = S.L.prefs;
   const blocked = S.desks.filter(d => d.blocked).length || (v && v.desksBlocked);
   const pon = palsOnline();
@@ -2239,7 +2281,7 @@ function pullToRefresh(m) {
   const end = async e => {
     if (y0 === null) return; y0 = null;
     if (d < FULL || e.type === 'touchcancel') { d = 0; return show(0); }
-    d = 0; busy = true; show(FULL, true);
+    d = 0; busy = true; letGo(); show(FULL, true);
     try { await refreshAll(); } finally { busy = false; show(0); }
   };
   m.addEventListener('touchend', end); m.addEventListener('touchcancel', end);
