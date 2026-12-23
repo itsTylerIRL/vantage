@@ -729,11 +729,10 @@ body.mobile #toasts { left: 10px; top: calc(var(--hdr) + env(safe-area-inset-top
 body.mobile .toast { min-width: 0; max-width: none; }
 
 /* header: icons only */
-body.mobile #appname, body.mobile #feed, body.mobile #search span:not(.ico), body.mobile #search kbd, body.mobile #netbtn .ms { display: none; }
+body.mobile #appname, body.mobile #clkbtn, body.mobile #feed, body.mobile #search span:not(.ico), body.mobile #search kbd, body.mobile #netbtn .ms { display: none; }
 body.mobile .hb { min-width: 40px; padding: 0 8px; justify-content: center; }
 body.mobile .hb .ico { width: 17px; height: 17px; }
 body.mobile #search { min-width: 40px; margin: 0; border: 0; background: none; color: var(--text2); }
-body.mobile .clk { font-size: 13px; }
 @media (max-width: 374px) { body.mobile .hb, body.mobile #search { min-width: 32px; padding: 0 4px; gap: 3px; } }
 
 /* taskbar */

@@ -1067,7 +1067,7 @@ function renderTray() {
 function tickClocks() {
   const now = new Date(), p = S.L.prefs;
   const mc = $('#mainclk');
-  if (mc) mc.textContent = inMobile() ? fmtTime(now, undefined, false, p.h24) : now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }) + '  ' + fmtTime(now, undefined, p.seconds, p.h24);
+  if (mc) mc.textContent = now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' }) + '  ' + fmtTime(now, undefined, p.seconds, p.h24);
   $$('[data-tick]').forEach(e => { const tz = e.dataset.tick || undefined; e.textContent = fmtTime(now, tz, e.dataset.s === '1', p.h24); });
 }
 function netPanel(btn) {
