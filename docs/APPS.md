@@ -1,0 +1,62 @@
+# Apps that work with Vantage
+
+Any app can join in. There is no library and no dependency: without Vantage, all of this does nothing. Shortwave ([source](https://github.com/itsTylerIRL/shortwave)) is a working example.
+
+## In `vantage.json`
+
+One file at the top of your desk, the same one that lists [widgets](WIDGETS.md). Every field is optional.
+
+```json
+{
+  "links": true,
+  "search": "/apps/myapp/api/search"
+}
+```
+
+**`search`** is a path on your ship. When someone types two or more letters in the launcher, Vantage requests it with `?q=` and shows up to 8 results. Return JSON, best match first:
+
+```json
+[{ "title": "Night drive", "sub": "~zod", "url": "/apps/myapp/~zod/night-drive" }]
+```
+
+`url` must be a path on the same ship. Check `authenticated.req` before answering.
+
+**`links`** says that your addresses mean the same thing on every ship, because they name the ship that hosts the thing: `/apps/myapp/~zod/night-drive`. Then a link like that, on any ship's domain, opens in the reader's own copy of your app when they click it in Messages. Only set it if opening an address never changes anything.
+
+## Messages
+
+Your app runs in a frame on the same origin, so it talks to Vantage with `postMessage`. Always pass `location.origin`, and check `e.source === parent` and `e.origin === location.origin` on what comes in.
+
+Say hello once your page can answer. Nothing else works until you do:
+
+```js
+const tell = m => { if (parent !== window) parent.postMessage(m, location.origin); };
+tell({ vantage: 'app', can: ['go'] });
+```
+
+Vantage replies `{ vantage: 'app', can: [...] }` with what it can do: `media`, and `share` if Tlon is installed. Only show a share button once you've heard `share`.
+
+### Moving to another page
+
+With `can: ['go']`, notifications, links and search results reach a window that's already open as `{ vantage: 'go', path }`. Go there without reloading. Leave `go` out and Vantage opens a window or loads the address instead.
+
+### What's playing
+
+Send this when something starts, stops, seeks or changes:
+
+```js
+tell({ vantage: 'media', media: {
+  title: 'Night drive', by: 'Artist', art: 'https://…', path: '/apps/myapp/~zod/night-drive',
+  playing: true, at: 12.5, len: 180, prev: false, next: true,   // seconds
+} });
+```
+
+`media: null` clears it. There's no need to send the position as it moves. The header's controls come back as `{ vantage: 'media', do }`, where `do` is `play`, `pause`, `prev`, `next`, or `seek` with `at` in seconds. When another app starts playing, yours is sent `pause`.
+
+### Sharing
+
+```js
+tell({ vantage: 'share', title: 'Night drive', by: 'Artist', art: 'https://…', path: '/apps/myapp/~zod/night-drive', note: 'Only your pals can open this' });
+```
+
+Vantage asks who to send it to, and sends a link card through Tlon. `note` is optional and shown to the sender only. Your app never sends anything itself.

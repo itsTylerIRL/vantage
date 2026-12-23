@@ -599,6 +599,38 @@ function findPeople(k, q) {
   return out.sort((a, b) => a[0] - b[0]).slice(0, 6).map(x => x[1]);
 }
 
+/* ---------- sharing from an app (docs/APPS.md) ---------- */
+function shareSheet(w, m) {
+  const path = isLocal(m.path) ? m.path : null; if (!path || !str(m.title, 200)) return;
+  const title = str(m.title, 200), by = str(m.by, 200), art = /^https?:\/\//.test(m.art) ? m.art : '', url = location.origin + path, a = appInfo(w.desk);
+  const say = h('input', { class: 'inp', placeholder: 'Add a message', maxlength: 1000 }), find = h('input', { class: 'inp', placeholder: 'Send to', spellcheck: 'false', autocapitalize: 'off' }), list = h('div', { class: 'shl' });
+  const talks = () => [...new Set([...Object.keys(M.heads), ...M.dms, ...Object.keys(M.clubs), ...Object.keys(M.groups).flatMap(g => Object.keys(M.groups[g].channels || {}))])]
+    .filter(k => ['dm', 'club', 'chat'].includes(kindOf(k)) && isConvo(k) && !M.dmInvites.includes(k)).sort((x, y) => ((M.heads[y] || {}).recency || 0) - ((M.heads[x] || {}).recency || 0));
+  const where = k => isChan(k) ? ((M.groups[groupOf(k)] || {}).meta || {}).title || '' : kindOf(k) === 'dm' && nick(k) !== shortShip(k) ? shortShip(k) : '';
+  let busy = false;
+  const send = async k => {
+    if (busy) return; busy = true; list.classList.add('busy');
+    const text = say.value.trim(), meta = { title, siteName: (a && a.title) || w.desk }; if (by) meta.description = by; if (art) meta.previewImageUrl = art;
+    try { await sendPost(k, [...(text ? toStory(text) : []), { block: { link: { url, meta } } }]); closePop(); richToast('sys:messages', ['Sent to ', h('b', null, convoTitle(k))], () => openConvo(k)); }
+    catch { toast('Not sent', 'bad'); busy = false; list.classList.remove('busy'); }
+  };
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), all = talks(), ks = all.filter(k => !q || (convoTitle(k) + ' ' + where(k) + ' ' + k).toLowerCase().includes(q)).slice(0, 40);
+    if (/^~[a-z]{3}([a-z]{3})?(--?[a-z]{6})*$/.test(q) && !ks.includes(q)) ks.unshift(q);
+    clear(list, ks.map(k => h('button', { class: 'mpk', onclick: () => send(k) }, kindOf(k) === 'dm' ? avatar(k, 'sm') : h('span', { class: 'kic' }, KICON[kindOf(k)]), h('span', { class: 'ell' }, convoTitle(k)), h('span', { class: 'faint mono ell' }, where(k)))),
+      ks.length ? null : h('div', { class: 'empty' }, M.ready ? 'No matches' : 'Loading'));
+  };
+  find.addEventListener('input', draw);
+  find.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
+  const el = h('div', { class: 'pop share' }, h('div', { class: 'shh' }, art ? h('img', { src: art, alt: '', referrerpolicy: 'no-referrer' }) : appIcon(w.desk), h('span', { class: 'grow' }, h('b', { class: 'ell' }, title), h('span', { class: 'dim ell' }, by)),
+    h('button', { class: 'wb', title: 'Copy link', onclick: () => navigator.clipboard.writeText(url).then(() => toast('Copied', 'ok')) }, icon('copy'))),
+    str(m.note, 200) ? h('div', { class: 'warn shn' }, str(m.note, 200)) : null, h('div', { class: 'shf' }, say, find), list);
+  draw(); const r = w.body.getBoundingClientRect();
+  openPop(el, r.left + (r.width - Math.min(340, innerWidth - 8)) / 2, r.top + Math.min(60, r.height / 8));
+  if (!M.ready) msgLoad().then(() => { if (popEl === el) draw(); });
+  if (!TOUCH.matches) find.focus();
+}
+
 /* ---------- the window ---------- */
 function openConvo(k) {
   const w = openSys('messages', { key: k });

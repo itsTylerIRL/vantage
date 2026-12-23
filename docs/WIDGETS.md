@@ -2,6 +2,8 @@
 
 Your app can put widgets on the Vantage desktop and phone home page. Add one file to your desk. There is nothing to register, no library to import, and no dependency on Vantage: without it, the file is ignored.
 
+Apps can do more than widgets: search, media controls, sharing and links. See [APPS.md](APPS.md).
+
 ## Quick start
 
 1. Create `vantage.json` at the top of your desk, next to `desk.docket-0`:

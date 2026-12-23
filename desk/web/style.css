@@ -951,3 +951,24 @@ body.mobile button.chip { height: 28px; padding: 0 10px; }
 .ph.away { height: auto; padding-top: 5px; padding-bottom: 5px; border-top: 1px solid var(--line); border-bottom: 0; }
 .mrow .mq { width: 12px; height: 12px; flex: none; color: var(--faint); }
 .mcount.q { background: none; color: var(--dim); box-shadow: none; }
+
+/* now playing, and sharing from an app */
+#npplay { padding-right: 2px; }
+#npbtn { min-width: 0; }
+#npbtn .ell { max-width: 150px; }
+.np { width: min(300px, calc(100vw - 8px)); padding: 10px; }
+.np input[type=range] { display: block; width: 100%; margin: 10px 0 4px; accent-color: var(--acc); }
+.np .wb { padding: 6px; }
+.np .wb:disabled { opacity: .3; }
+.nptop, .shh { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); text-align: left; }
+.nptop > .grow, .shh > .grow { min-width: 0; }
+.nptop b, .nptop .dim, .shh b, .shh .dim { display: block; }
+.nptop img, .shh img { width: 44px; height: 44px; object-fit: cover; border-radius: 3px; flex: none; }
+.np, .share { background: var(--panel); }
+.share { width: min(340px, calc(100vw - 8px)); }
+.shh { padding: 10px; }
+.shn { padding: 0 10px 8px; font-size: 11px; }
+.shf { display: grid; gap: 6px; padding: 0 10px 8px; }
+.shl { max-height: min(300px, 40vh); overflow: auto; border-top: 1px solid var(--line); }
+.shl.busy { opacity: .5; pointer-events: none; }
+.lrow .ell { min-width: 0; }
