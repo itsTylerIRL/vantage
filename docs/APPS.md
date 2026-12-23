@@ -1,6 +1,6 @@
 # Apps that work with Vantage
 
-Any app can join in. There is no library and no dependency: without Vantage, all of this does nothing. Shortwave ([source](https://github.com/itsTylerIRL/shortwave)) is a working example.
+Any app can join in. There is no library and no dependency: without Vantage, all of this does nothing. Shortwave ([source](https://github.com/nosfyl/shortwave)) is a working example.
 
 ## In `vantage.json`
 
