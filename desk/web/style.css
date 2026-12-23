@@ -101,6 +101,8 @@ a:hover { text-decoration: underline; }
 
 /* wallpaper */
 #wall { position: absolute; inset: 0; pointer-events: none; }
+#wall .wfade { position: absolute; inset: 0; background: center / cover no-repeat; transition: opacity 1.2s ease; }
+#wall .wfade.out { opacity: 0; }
 #wall .mark { position: absolute; font: 10px var(--mono); color: var(--faint); letter-spacing: .1em; }
 
 /* header */
@@ -513,8 +515,8 @@ table.t tr.on td { background: rgba(var(--acc-rgb), .1); }
 .fhead { background: rgba(var(--acc-rgb), .03); border-bottom-color: var(--line); }
 .f { border-bottom-color: var(--line); }
 .yarn { border-bottom-color: var(--line); }
-#cc .seg { flex-wrap: wrap; }
-#cc .seg button { flex: 1 0 30%; padding: 3px 2px; font-size: 10px; }
+
+#cc .seg button { flex: 1 1 auto; min-width: 0; padding: 3px 2px; font-size: 10px; }
 
 /* ---- notifications, badges, pals, welcome ---- */
 .toast.rich { display: flex; align-items: center; gap: 9px; min-width: 280px; cursor: pointer; animation: tin .18s ease-out; }

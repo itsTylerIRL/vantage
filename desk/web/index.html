@@ -39,7 +39,7 @@ const LOADER = (() => {
   const tint = (rgb, m, l) => { raw = rgb; motion = m; light = !!l; acc = light ? ink(raw) : raw; VIO = light ? [107, 65, 196] : [189, 147, 249]; root.classList.toggle('light', light); };
   let VIO = [189, 147, 249];
   try { // your accent and mode, before the ship has answered
-    const p = JSON.parse(localStorage.getItem('vantage-layout')).prefs, m = /^#(..)(..)(..)$/.exec(p.accent);
+    const p = JSON.parse(localStorage.getItem('vantage-layout')).prefs, w = p.wall === 'shuffle' && p.wallTint !== false && JSON.parse(localStorage.getItem('vantage-wall') || '{}').tint, m = /^#(..)(..)(..)$/.exec(w || p.accent);
     tint(m ? m.slice(1).map(x => parseInt(x, 16)) : raw, p.motion !== false, p.light);
   } catch { }
   const mix = (k, a) => { k = Math.max(0, Math.min(1, k)); return `rgba(${acc.map((x, i) => Math.round(x + (VIO[i] - x) * k))},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };

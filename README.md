@@ -22,7 +22,7 @@ A desktop for your Urbit ship. It combines a Landscape launcher, Hawk-style insp
 - **System Monitor**: identity, kernel, peers, desks, agents and latency. Memory shows the runtime's own report, with buttons for `|pack` and `|meld`.
 - **Loading screens**: a start-up screen drawn by the page itself, and a scene (globe, ridges, radar or well) over each window until its app has loaded. They stand still when motion is off.
 - **Light mode**: dark by default; switch in Settings or the quick panel. Apps that support both follow along (Chrome and Firefox).
-- **Wallpaper**: animated contour lines, nothing, or your own picture from a file or your S3 bucket. It's kept on the ship, so every device shows it.
+- **Wallpaper**: animated contour lines, nothing, or your own picture from a file or your S3 bucket. It's kept on the ship, so every device shows it. Or shuffle a folder, from your bucket or this computer, with the theme's colour following each picture.
 - **Widgets**: today's verse from ~paldev's %verse if you have it, clocks, ship vitals, notifications, notes, a calendar, and opt-in BTC/ETH (coingecko) and weather (open-meteo).
 - **Widgets from other apps**: any app can offer its own by adding one file to its desk. See [docs/WIDGETS.md](docs/WIDGETS.md).
 - **Apps that work together**: apps can show what's playing in the header, put what's inside them in search (Ctrl K), send things to people in Messages, and move between pages without reloading. A link to something in an app you have opens in your own copy. Shortwave does all of it. See [docs/APPS.md](docs/APPS.md).

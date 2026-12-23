@@ -151,6 +151,7 @@ VIEWS.storage = (root, w) => {
       h('span', { class: 'mono grow ell crumbs' }, h('a', { onclick: () => go('') }, c.buckets.length > 1 ? '/' : c.currentBucket), crumbs.map((x, i) => [i || c.buckets.length < 2 ? ' / ' : ' ', h('a', { onclick: () => go(crumbs.slice(0, i + 1).join('/') + '/') }, x)])), q, bulk,
       h('label', { class: 'row', title: 'Anyone with the link can see new uploads, as with Tlon’s' }, h('input', { type: 'checkbox', checked: st.pub, onchange: e => { st.pub = e.target.checked; } }), 'public'),
       h('button', { class: 'btn ib', title: 'New folder', onclick: () => { const n = window.prompt('Folder'); const x = n && n.trim().replace(/[^\w.\-]+/g, '-'); if (x) go(st.prefix + x + '/'); } }, icon('folder')),
+      st.files.some(f => isPic(f.key)) ? h('button', { class: 'btn', title: 'Shuffle this folder’s pictures as the wallpaper', onclick: () => { SHUF.use({ at: 's3', bucket: c.currentBucket, prefix: st.prefix }); toast('Shuffling this folder', 'ok'); } }, icon('image'), 'Shuffle') : null,
       h('button', { class: 'btn pri', onclick: pick }, icon('up'), 'Upload')), upsEl, split);
     drawList(); drawDet(); drawUps();
   };

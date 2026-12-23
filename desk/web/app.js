@@ -170,7 +170,7 @@ const SYS = {
   settings: { title: 'Settings', icon: 'gear', w: 720, h: 600 },
 };
 const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
-const WALLS = ['isoline', 'image', 'none'];
+const WALLS = ['isoline', 'image', 'shuffle', 'none'];
 const DEF_ACCENT = '#8be9fd';
 function defLayout() {
   return {
@@ -1191,8 +1191,8 @@ function ccPanel(btn) {
     tile('layers', 'Motion', 'motion'),
     tile('sun', 'Light mode', 'light'),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Accent'),
-      ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; applyPrefs(); saveLayout(); ccPanel(btn); } })),
-      h('input', { type: 'color', value: p.accent, title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: () => saveLayout() })),
+      ACCENTS.map(c => h('span', { class: 'sw' + (SHUF.accent() === c ? ' on' : ''), style: { background: c }, onclick: () => { setAccent(c); applyPrefs(); saveLayout(); ccPanel(btn); } })),
+      h('input', { type: 'color', class: 'accin', value: SHUF.accent(), title: 'Any colour', style: { width: '20px', height: '18px', border: 0, background: 'none', padding: 0, cursor: 'pointer' }, oninput: e => { setAccent(e.target.value); applyPrefs(); }, onchange: () => saveLayout() })),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Wall'),
       h('div', { class: 'seg grow' }, WALLS.map(wl => h('button', { class: p.wall === wl ? 'on' : '', onclick: () => { setWall(wl); ccPanel(btn); } }, wl)))),
     tile('moon', 'Do not disturb', 'dnd'),
@@ -1243,7 +1243,8 @@ function rgbHsl([r, g, b]) {
   const hh = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [hh * 60, s * 100, l * 100];
 }
-function applyTheme(accent, light) {
+const setAccent = c => { const p = S.L.prefs; p.accent = c; if (p.wall === 'shuffle') p.wallTint = false; }; // choosing one yourself stops it following the pictures
+function applyTheme(accent, light, quiet) {
   const rgb = light ? LOADER.ink(hexRgb(accent)) : hexRgb(accent), [hu, sa] = rgbHsl(rgb), st = document.documentElement.style;
   const ss = Math.min(sa, 100) * 0.28; // greys carry a little of the accent's hue
   st.setProperty('--acc', `rgb(${rgb.join(',')})`);
@@ -1253,21 +1254,26 @@ function applyTheme(accent, light) {
   st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% ${light ? 47 : 30}%)`);
   const m = $('meta[name=theme-color]'); if (m) m.content = light ? '#e9eef1' : '#000000';
   WALL.color(rgb, light);
-  tellWidgets({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
+  if (!quiet) tellWidgets({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
 }
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
-  LOADER.tint(hexRgb(p.accent), p.motion !== false, p.light); // also puts .light on the page
-  applyTheme(p.accent, !!p.light);
-  WALLS.forEach(w => b.classList.remove('wall-' + w));
-  const wall = WALLS.includes(p.wall) ? p.wall : 'isoline';
-  b.classList.add('wall-' + wall);
-  const pic = wall === 'image' && (p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100, veil = p.light ? '233,238,241' : '0,0,0';
-  $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(${veil},${dim}), rgba(${veil},${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
-  WALL.run(wall === 'isoline' && !FRAMED, p.motion !== false);
+  LOADER.tint(hexRgb(SHUF.accent()), p.motion !== false, p.light); // also puts .light on the page
+  applyTheme(SHUF.accent(), !!p.light);
+  paintWall();
   $('#widgets').style.display = p.widgets ? '' : 'none';
   renderTray();
   if (inMobile()) renderMobile();
+  SHUF.tick();
+}
+const wallNow = () => { const w = S.L.prefs.wall; return w === 'shuffle' ? (SHUF.url() ? 'image' : 'isoline') : WALLS.includes(w) ? w : 'isoline'; };
+function paintWall() {
+  const p = S.L.prefs, b = document.body, wall = wallNow();
+  WALLS.forEach(w => b.classList.remove('wall-' + w));
+  b.classList.add('wall-' + wall);
+  const pic = wall === 'image' && (p.wall === 'shuffle' ? SHUF.url() : p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100, veil = p.light ? '233,238,241' : '0,0,0';
+  $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(${veil},${dim}), rgba(${veil},${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
+  WALL.run(wall === 'isoline' && !FRAMED && !SAVER.on, p.motion !== false);
 }
 
 /* ================= sparkline ================= */
@@ -1630,7 +1636,7 @@ const SAVER = (() => {
   }
   function stop() {
     if (!el || going) return; going = true; const me = el, back = was;
-    me.classList.remove('on'); me.classList.add('out'); const p = S.L.prefs; WALL.run((WALLS.includes(p.wall) ? p.wall : 'isoline') === 'isoline' && !FRAMED, p.motion !== false);
+    me.classList.remove('on'); me.classList.add('out'); WALL.run(wallNow() === 'isoline' && !FRAMED, S.L.prefs.motion !== false);
     setTimeout(() => { me.remove(); if (el === me) el = null; if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); }, 450); // still there to catch the click
   }
   watch(document);
@@ -2051,6 +2057,7 @@ function deskMenu(e) {
     '-',
     { head: 'Wallpaper' },
     ...WALLS.map(w => ({ label: w[0].toUpperCase() + w.slice(1), on: () => setWall(w) })),
+    SHUF.url() && S.L.prefs.wall === 'shuffle' ? { label: 'Next picture', icon: 'next', on: () => SHUF.next() } : null,
     '-',
     { label: 'Settings', icon: 'gear', on: () => openSys('settings') },
   ]);
@@ -2485,6 +2492,9 @@ VIEWS.settings = (root, w) => {
   root.append(pane);
   const L = S.L, p = L.prefs;
   const commit = () => { applyPrefs(); renderWidgets(); renderTasks(); saveLayout(); draw(); };
+  const dimmer = () => h('input', { type: 'range', title: p.light ? 'Lighten' : 'Darken', min: 0, max: 90, value: p.wallDim === undefined ? 45 : p.wallDim, style: { width: '140px' }, oninput: e => { p.wallDim = +e.target.value; paintWall(); }, onchange: () => saveLayout() });
+  const shufInfo = h('span', { class: 'mono dim ell', style: { minWidth: 0 } }), drawInfo = () => { shufInfo.textContent = SHUF.info(); };
+  drawInfo();
   /* serving / : lives in the agent, not the layout */
   const homeEl = h('div');
   let RT = null;
@@ -2534,11 +2544,14 @@ VIEWS.settings = (root, w) => {
     clear(pane, h('div', { class: 'scroll pad' },
       h('div', { class: 'lbl sec', id: 'set-look' }, 'Appearance'),
       kvf('Mode', seg('light', [[false, 'dark'], [true, 'light']])),
-      kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (p.accent === c ? ' on' : ''), style: { background: c }, onclick: () => { p.accent = c; commit(); } })),
-        h('input', { type: 'color', value: p.accent, style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { p.accent = e.target.value; applyPrefs(); }, onchange: e => { p.accent = e.target.value; commit(); } }))),
+      kvf('Accent', h('span', { class: 'row' }, ACCENTS.map(c => h('span', { class: 'sw' + (SHUF.accent() === c ? ' on' : ''), style: { background: c }, onclick: () => { setAccent(c); commit(); } })),
+        h('input', { type: 'color', class: 'accin', value: SHUF.accent(), style: { width: '28px', height: '20px', border: 0, background: 'none', padding: 0 }, oninput: e => { setAccent(e.target.value); applyPrefs(); }, onchange: e => { setAccent(e.target.value); commit(); } }))),
       kvf('Wallpaper', h('div', { class: 'seg', style: { width: '380px' } }, WALLS.map(x => h('button', { class: p.wall === x ? 'on' : '', onclick: () => setWall(x) }, x)))),
-      p.wall === 'image' ? kvf('Picture', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('button', { class: 'btn', onclick: pickWall }, icon('up'), 'Choose'), h('button', { class: 'btn', onclick: () => openSys('storage') }, icon('cloud'), 'Storage'),
-        h('input', { type: 'range', title: p.light ? 'Lighten' : 'Darken', min: 0, max: 90, value: p.wallDim === undefined ? 45 : p.wallDim, style: { width: '140px' }, oninput: e => { p.wallDim = +e.target.value; applyPrefs(); }, onchange: () => saveLayout() }))) : null,
+      p.wall === 'image' ? kvf('Picture', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('button', { class: 'btn', onclick: pickWall }, icon('up'), 'Choose'), h('button', { class: 'btn', onclick: () => openSys('storage') }, icon('cloud'), 'Storage'), dimmer())) : null,
+      p.wall === 'shuffle' ? [
+        kvf('Folder', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('button', { class: 'btn', onclick: SHUF.pick }, icon('folder'), inMobile() ? 'This device' : 'This computer'), h('button', { class: 'btn', onclick: () => openSys('storage') }, icon('cloud'), 'Storage'), shufInfo)),
+        kvf('Change every', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('div', { class: 'seg', style: { width: '380px' } }, [[5, '5 min'], [30, '30 min'], [60, 'hour'], [1440, 'day']].map(([v, l]) => h('button', { class: SHUF.every() === v ? 'on' : '', onclick: () => { p.wallEvery = v; commit(); } }, l))), h('button', { class: 'btn', onclick: () => SHUF.next() }, icon('next'), 'Next'))),
+        kvf('Colours', h('span', { class: 'row', style: { flexWrap: 'wrap', gap: '16px' } }, h('label', { class: 'row', style: { cursor: 'pointer' } }, h('input', { type: 'checkbox', checked: p.wallTint !== false, onchange: e => { p.wallTint = e.target.checked; commit(); } }), 'Match each picture'), dimmer()))] : null,
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
       kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),
       kvf('Units', seg('units', [['f', '°F · mph'], ['c', '°C · km/h']])),
@@ -2618,7 +2631,7 @@ VIEWS.settings = (root, w) => {
   };
   w.onOpts = o => { w.opts = o; draw(true); };
   draw(true);
-  const offs = [on('desks', () => draw()), on('wall', () => draw())];
+  const offs = [on('desks', () => draw()), on('wall', () => draw()), on('shuffle', drawInfo)];
   return () => offs.forEach(f => f());
 };
 
@@ -2785,19 +2798,158 @@ const FRAMED = (() => { try { return window.top !== window.self; } catch { retur
 function setWall(w) {
   if (w === 'image' && !S.L.prefs.wallAt && !S.L.prefs.wallUrl) return pickWall();
   S.L.prefs.wall = w; applyPrefs(); saveLayout(); emit('wall');
+  if (w === 'shuffle' && !S.L.prefs.wallDir) openSys('settings', { sec: 'look' }); // to choose the folder
 }
 const pickWall = () => h('input', { type: 'file', accept: 'image/*', onchange: e => e.target.files[0] && wallFrom(e.target.files[0]) }).click();
+async function shrink(blob) {
+  const bm = await createImageBitmap(blob), k = Math.min(1, 2560 / Math.max(bm.width, bm.height));
+  const cv = h('canvas', { width: Math.round(bm.width * k), height: Math.round(bm.height * k) });
+  const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bm, 0, 0, cv.width, cv.height); bm.close();
+  return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('not an image')), 'image/jpeg', .87));
+}
 async function wallFrom(blob) {
   try {
-    const bm = await createImageBitmap(blob), k = Math.min(1, 2560 / Math.max(bm.width, bm.height));
-    const cv = h('canvas', { width: Math.round(bm.width * k), height: Math.round(bm.height * k) });
-    const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bm, 0, 0, cv.width, cv.height);
-    const out = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', .87));
+    const out = await shrink(blob);
     const r = await req(API + '/wall', { method: 'POST', body: out, headers: { 'content-type': 'image/jpeg' } });
     if (!r.ok) throw new Error('http ' + r.status);
     Object.assign(S.L.prefs, { wallAt: Date.now(), wallUrl: null }); setWall('image');
   } catch (e) { toast('Could not use that picture: ' + (e.message || 'not an image'), 'bad'); }
 }
+
+/* ================= shuffled wallpaper =================
+   pictures from a folder: one in the ship's bucket (every device follows it), or one
+   on this computer, copied into the browser because pages can't keep a folder open.
+   the picture showing is per device, and shared by its tabs through localStorage */
+const SHUF = (() => {
+  const MAX = 300, KEY = 'vantage-wall', P = () => S.L.prefs, on = () => P().wall === 'shuffle' && !!P().wallDir;
+  const id = () => { const d = P().wallDir; return d ? d.at + ':' + (d.bucket || '') + '/' + (d.prefix || '') + (d.t || '') : ''; };
+  const every = () => +P().wallEvery || 30;
+  let files = [], from = '', listed = 0, cur = '', curFrom = '', url = '', tint = '', busy = false, again = false, wait = 0, note = '', live = '', tw = 0;
+  const say = x => { note = x; emit('shuffle'); };
+  const mem = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const keep = o => { try { localStorage.setItem(KEY, JSON.stringify({ ...mem(), ...o })); } catch { } };
+
+  /* the browser's copies: pics (this computer's folder), and the last one shown, to start with */
+  let dbp; const db = () => dbp || (dbp = new Promise((ok, no) => { const q = indexedDB.open('vantage-walls', 1); q.onupgradeneeded = () => { q.result.createObjectStore('pics'); q.result.createObjectStore('last'); }; q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }));
+  const idb = async (store, mode, f) => { const t = (await db()).transaction(store, mode), q = f(t.objectStore(store)); return new Promise((ok, no) => { t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error || new Error('storage is full')); }); };
+
+  /* a picture's main colour, brightened to work as the accent. the hue most of the
+     colourful pixels share wins; a grey picture gives a pale grey */
+  async function colour(blob) {
+    const bm = await createImageBitmap(blob), n = 64, cv = h('canvas', { width: n, height: n }), g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bm, 0, 0, n, n); bm.close();
+    const d = g.getImageData(0, 0, n, n).data, bins = [...Array(24)].map(() => [0, 0, 0, 0]); let all = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const c = [d[i], d[i + 1], d[i + 2]], w = ((Math.max(...c) - Math.min(...c)) / 255) ** 1.5; all += w;
+      const b = bins[Math.floor(rgbHsl(c)[0] / 15) % 24]; b[3] += w; c.forEach((x, k) => { b[k] += x * w; });
+    }
+    if (all / (n * n) < .012) return '#d5dade';
+    const near = i => bins[i][3] + (bins[(i + 1) % 24][3] + bins[(i + 23) % 24][3]) / 2, top = bins.map((_, i) => i).sort((a, b) => near(b) - near(a))[0], b = bins[top];
+    const [hu, sa] = rgbHsl([0, 1, 2].map(k => b[k] / b[3])), s = clamp(sa * 1.15, 45, 92) / 100, l = .7, a = s * Math.min(l, 1 - l);
+    return '#' + [0, 8, 4].map(k => { const q = (k + hu / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(q - 3, 9 - q, 1)))).toString(16).padStart(2, '0'); }).join('');
+  }
+  const accent = () => on() && url && P().wallTint !== false ? live || tint || P().accent : P().accent;
+  function glide(to) { // ease the theme over with the picture
+    const a = hexRgb(accent()), b = hexRgb(to), slow = moves(), t0 = Date.now(); clearInterval(tw); tint = to;
+    const step = () => {
+      const k = slow ? Math.min(1, (Date.now() - t0) / 1000) : 1;
+      live = k < 1 ? '#' + a.map((x, i) => Math.round(x + (b[i] - x) * k).toString(16).padStart(2, '0')).join('') : '';
+      if (k === 1) { clearInterval(tw); $$('.accin').forEach(e => { e.value = accent(); }); LOADER.tint(hexRgb(accent()), P().motion !== false, P().light); }
+      applyTheme(accent(), !!P().light, k < 1);
+    };
+    if (P().wallTint === false) return void (live = '');
+    tw = setInterval(step, 80); step();
+  }
+  const moves = () => P().motion !== false && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  async function list() {
+    const d = P().wallDir, me = id();
+    if (from === me && files.length && Date.now() - listed < 10 * 60e3) return;
+    let fs = [];
+    if (d.at === 'device') fs = await idb('pics', 'readonly', s => s.getAllKeys());
+    else {
+      while (document.readyState !== 'complete') await new Promise(r => setTimeout(r, 100)); // storage.js comes after us
+      const c = { ...await loadS3(), currentBucket: d.bucket }; let next = '';
+      if (!s3Ready(c)) throw new Error('No bucket set up');
+      do { const r = await s3List(c, d.prefix, next); fs.push(...r.files.filter(f => isPic(f.key) && f.size < 30e6).map(f => f.key)); next = r.next; } while (next && fs.length < 2000);
+    }
+    if (me !== id()) return list(); // changed while we looked
+    files = fs; from = me; listed = Date.now();
+  }
+  async function get(key) {
+    const d = P().wallDir;
+    if (d.at === 'device') { const b = await idb('pics', 'readonly', s => s.get(key)); if (!b) throw new Error('gone'); return b; }
+    const src = presign({ ...await loadS3(), currentBucket: d.bucket }, 'GET', { key });
+    let r; try { r = await fetch(src); } catch { } // the bucket may not let pages read it: then the ship fetches it
+    if (!r || !r.ok) r = await req(API + '/s3', { method: 'POST', body: JSON.stringify({ method: 'GET', url: src }), headers: { 'content-type': 'application/json' } });
+    if (!r.ok) throw new Error('http ' + r.status);
+    return shrink(new Blob([await r.arrayBuffer()], { type: 'image/' + key.split('.').pop().toLowerCase().replace('jpg', 'jpeg') }));
+  }
+  async function show(key, blob, tn) {
+    const me = id(), had = !!blob;
+    blob = blob || await get(key); tn = tn || await colour(blob);
+    const u = URL.createObjectURL(blob); try { await tryImage(u); } catch (e) { URL.revokeObjectURL(u); throw e; }
+    if (me !== id() || !on()) return URL.revokeObjectURL(u);
+    const wall = $('#wall'), old = url, was = wall.style.backgroundImage, a = accent(); live = a;
+    if (old && was && moves()) { const f = h('div', { class: 'wfade', style: { backgroundImage: was } }); wall.prepend(f); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.add('out'))); setTimeout(() => f.remove(), 1400); }
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1500);
+    url = u; cur = key; curFrom = me; paintWall(); glide(tn); keep({ tint: tn }); say('');
+    if (!had) idb('last', 'readwrite', s => s.put({ from: me, key, blob, tint: tn }, 'last')).catch(() => { });
+  }
+  async function next() {
+    if (!on()) return; if (busy) return void (again = true);
+    busy = true; wait = 0;
+    try {
+      await list();
+      const m = mem(); let seen = new Set(m.from === from ? m.seen || [] : []);
+      for (let i = 0; i < 5; i++) { // past any that won't open
+        let left = files.filter(f => !seen.has(f) && f !== cur);
+        if (!left.length) { seen = new Set(); left = files.filter(f => f !== cur || files.length === 1); } // been through them all
+        if (!left.length) break;
+        const key = left[Math.floor(Math.random() * left.length)]; seen.add(key);
+        keep({ from, key, at: Date.now(), seen: [...seen] });
+        try { await show(key); return; } catch { }
+      }
+      drop(files.length ? 'Those pictures wouldn’t open' : P().wallDir.at === 'device' ? 'No pictures on this device' : 'No pictures in that folder');
+    } catch (e) { drop(e.message || 'Could not read the folder'); }
+    finally { busy = false; if (again) { again = false; next(); } }
+  }
+  function drop(why) { // keep what's showing unless it belongs to another folder
+    wait = Date.now() + 5 * 60e3; files = [];
+    if (curFrom !== id() && url) { URL.revokeObjectURL(url); url = cur = tint = live = ''; clearInterval(tw); applyTheme(accent(), !!P().light); paintWall(); }
+    say(why);
+  }
+  async function tick() {
+    if (!on() || busy || document.hidden || SAVER.on || Date.now() < wait) return;
+    const m = mem(), due = m.from !== id() || !m.key || Date.now() - m.at >= every() * 60e3;
+    if (due && (url || m.from !== id())) return next();
+    if (cur === m.key && curFrom === m.from) return;
+    busy = true; let ok = false; // starting up, or another tab moved on
+    try { const l = await idb('last', 'readonly', s => s.get('last')).catch(() => null); await (l && l.from === m.from && l.key === m.key ? show(l.key, l.blob, l.tint) : show(m.key)); ok = true; } catch { }
+    busy = false; if (!ok || again) { again = false; next(); } else if (due) tick(); else list().then(() => say('')).catch(() => { });
+  }
+  function use(d) { P().wallDir = d; wait = 0; setWall('shuffle'); }
+  /* phones can't choose a folder, so there it's any number of pictures */
+  const pick = () => { const q = h('input', { type: 'file', multiple: true, accept: 'image/*', onchange: () => copy([...q.files]) }); if (!inMobile() && 'webkitdirectory' in q) q.webkitdirectory = true; q.click(); };
+  async function copy(fs) {
+    fs = fs.filter(f => f.type.startsWith('image/') || isPic(f.name)); if (!fs.length) return toast('No pictures in that folder', 'bad');
+    const n = fs.length; if (n > MAX) { for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [fs[i], fs[j]] = [fs[j], fs[i]]; } fs = fs.slice(0, MAX); }
+    let did = 0, bad = 0, full = '';
+    for (const f of fs) {
+      let b; try { b = await shrink(f); } catch { bad++; continue; }
+      try { await idb('pics', 'readwrite', s => { if (!did) s.clear(); return s.put(b, f.webkitRelativePath || f.name); }); } catch (e) { full = e.message || 'storage is full'; break; }
+      if (!did++) use({ at: 'device', t: Date.now() });
+      say(`Copying ${did} / ${fs.length}`);
+    }
+    listed = 0; await list().catch(() => { }); say('');
+    if (!did) return toast('Could not use those pictures' + (full && ': ' + full), 'bad');
+    toast(`${did} pictures to shuffle` + (n > MAX ? `, picked from ${n}` : '') + (bad ? ` · ${bad} wouldn’t open` : '') + (full ? ' · the browser has no room for more' : ''), 'ok');
+  }
+  const info = () => { const d = P().wallDir; return note || (!d ? '' : (d.at === 'device' ? '' : (d.prefix || d.bucket) + ' · ') + (from === id() && files.length ? files.length + ' pictures' : '')); };
+  setInterval(() => { if (S.L) tick(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (S.L) tick(); });
+  return { on, url: () => on() ? url : '', accent, every, next, tick, use, pick, copy, colour, info };
+})();
 
 /* ================= isoline wallpaper =================
    hairline contours of a slowly warping noise field, tinted by the accent */
