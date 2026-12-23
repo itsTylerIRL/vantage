@@ -904,7 +904,7 @@ function openApp(desk, { url, fresh } = {}) {
   closeLauncher();
   if (desk.startsWith('sys:')) return openSys(desk.slice(4));
   const d = S.byDesk[desk];
-  if (d && d.zest !== 'live') { toast(`${desk} is ${d.zest === 'held' ? 'suspended' : 'not running'}`, 'bad'); return; }
+  if (d && d.zest !== 'live') { toast(`${desk} is ${d.zest === 'held' ? 'too old for this kernel until its publisher updates it' : offWhy(d)}`, 'bad'); return; }
   markSeen(desk);
   if (!fresh && !url) {
     const ex = [...WM.wins.values()].filter(w => w.kind === 'app' && w.desk === desk).sort((a, b) => b.z - a.z)[0];
@@ -1150,7 +1150,7 @@ function otaPanel(btn) {
     h('div', { class: 'pad dim', style: { fontSize: '11px' } }, 'A new kernel is ready but these apps haven\'t been updated for it yet. Suspend them to let the update through, or wait for their publishers.'),
     h('div', { class: 'plist' }, bl.length ? bl.map(d => h('div', { class: 'yarn' }, appIcon(d.desk, 'sm'), h('span', { class: 'grow' }, (appInfo(d.desk) || {}).title || d.desk, h('span', { class: 'faint mono' }, ' %' + d.desk)),
       h('button', { class: 'btn', onclick: () => { closePop(); inspect(d.desk); } }, 'Inspect'),
-      h('button', { class: 'btn danger', onclick: async () => { if (await confirmAct(`Suspend %${d.desk}? Its data is kept and you can revive it later.`)) { closePop(); kiln('suspend', d.desk); } } }, 'Suspend'))) : h('div', { class: 'empty' }, 'Nothing blocked')));
+      h('button', { class: 'btn danger', onclick: async () => { if (await confirmAct(`Suspend %${d.desk}? Its data is kept and you can turn it back on later.`)) { closePop(); kiln('suspend', d.desk); } } }, 'Suspend'))) : h('div', { class: 'empty' }, 'Nothing blocked')));
   popUnder(btn, el);
 }
 function palsPanel(btn) {
@@ -1936,6 +1936,45 @@ function widgetChoices() {
   const theirs = Object.entries(S.widgets || {}).flatMap(([desk, ws]) => ws.map(x => ({ desk, label: x.title, has: S.L.widgets.some(w => w.type === 'app' && w.desk === desk && w.wid === x.id), on: () => addWidget('app', { desk, wid: x.id, name: x.title }) })));
   return { own, theirs };
 }
+/* a widget holds on to the edges it's nearest (or the middle), so it keeps its corner
+   when the page changes size. dev().wpos[id].a = [side, gap, side, gap], across then
+   down: s start, e end, c middle. ones that touch move together */
+const HUG = 40; let WAREA = null, settleT = 0;
+function anchor(els, all, { W, H }) {
+  const box = e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight], P = dev().wpos, of = e => (P[e.dataset.w] || {}).a, got = new Map();
+  const near = (a, b) => { const [x, y, w, k] = box(a), [X, Y, w2, k2] = box(b); return x < X + w2 + 28 && X < x + w + 28 && y < Y + k2 + 28 && Y < y + k + 28; };
+  for (const [ax, len] of [[0, W], [1, H]]) {
+    const side = new Map(all.filter(e => !els.includes(e) && of(e)).map(e => [e, of(e)[ax * 2]]));
+    const gaps = e => { const b = box(e); return [b[ax], len - b[ax] - b[ax + 2]]; };
+    let left = els.filter(e => { const [s, t] = gaps(e); if (Math.min(s, t) > HUG || Math.max(s, t) <= HUG) return true; side.set(e, s <= t ? 's' : 'e'); return false; });
+    while (left.length) {
+      let i = -1, by; for (let j = 0; j < left.length && i < 0; j++) { by = [...side.keys()].find(o => near(left[j], o)); if (by) i = j; }
+      if (i >= 0) side.set(left[i], side.get(by));
+      else { i = 0; const [s, t] = gaps(left[0]); side.set(left[0], Math.abs(s - t) < len * .16 ? 'c' : s < t ? 's' : 'e'); }
+      left.splice(i, 1);
+    }
+    for (const e of els) { const [s, t] = gaps(e), k = side.get(e); got.set(e, [...(got.get(e) || []), k, Math.round(k === 's' ? s : k === 'e' ? t : s - len / 2)]); }
+  }
+  for (const [e, a] of got) { const id = e.dataset.w, x = e.offsetLeft, y = e.offsetTop, wd = S.L.widgets.find(q => q.id === id); P[id] = { x, y, a }; if (wd) { wd.x = x; wd.y = y; } putWidget(e, a); }
+}
+function putWidget(el, [ax, x, ay, y]) { // css does the following; a page too small for it still shows its top left
+  const w = parseFloat(el.style.width), st = el.style;
+  st.left = `clamp(0px, ${ax === 's' ? x + 'px' : ax === 'e' ? `calc(100% - ${x + w}px)` : `calc(50% + ${x}px)`}, calc(100% - ${w}px))`;
+  st.top = ay === 'e' ? 'auto' : `clamp(0px, ${ay === 's' ? y + 'px' : `calc(50% + ${y}px)`}, calc(100% - 60px))`;
+  st.bottom = ay === 'e' ? Math.max(0, y) + 'px' : 'auto';
+  if (ay === 'e' && el.isConnected && el.offsetTop < 0) { st.top = '0'; st.bottom = 'auto'; }
+}
+const deskWidgets = () => $$('#widgets > .wdg');
+function settleWidgets(save) { // ones placed before we kept anchors, or just added: from where they are now
+  clearTimeout(settleT); if (!S.L || !WAREA) return;
+  const all = deskWidgets(), els = all.filter(e => !(dev().wpos[e.dataset.w] || {}).a);
+  if (els.length) { anchor(els, all, WAREA); if (save) saveLayout(); }
+}
+addEventListener('resize', () => {
+  if (!S.L || inMobile()) return;
+  settleWidgets(true); WAREA = area();
+  for (const e of deskWidgets()) putWidget(e, dev().wpos[e.dataset.w].a);
+});
 function widgetEl(wd, mobile) {
   const T = wd.type === 'app' ? appWidget(wd) : WIDGETS[wd.type]; if (!T) return null;
   const bd = h('div', { class: 'wbd' });
@@ -1949,19 +1988,19 @@ function widgetEl(wd, mobile) {
   if (typeof stop === 'function') el._off.push(stop);
   if (!mobile) {
     const sp = dev().wpos[wd.id]; if (sp) { wd.x = sp.x; wd.y = sp.y; }
-    { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - T.w)); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); }
-    el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
+    if (sp && sp.a) putWidget(el, sp.a);
+    else { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - T.w)); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px'; }
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('.wb')) return;
       e.preventDefault();
-      const sx = e.clientX - wd.x, sy = e.clientY - wd.y;
+      wd.x = el.offsetLeft; wd.y = el.offsetTop; const sx = e.clientX - wd.x, sy = e.clientY - wd.y; let moved = false;
       document.body.classList.add('drag-on');
       const mv = ev => {
         const { W, H } = area();
-        wd.x = clamp(Math.round((ev.clientX - sx) / 8) * 8, 0, W - 80); wd.y = clamp(Math.round((ev.clientY - sy) / 8) * 8, 0, H - 30);
-        el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
+        wd.x = clamp(Math.round((ev.clientX - sx) / 8) * 8, 0, W - 80); wd.y = clamp(Math.round((ev.clientY - sy) / 8) * 8, 0, H - 30); moved = true;
+        el.style.bottom = 'auto'; el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px';
       };
-      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('drag-on'); dev().wpos[wd.id] = { x: wd.x, y: wd.y }; saveLayout(); };
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('drag-on'); if (moved) { anchor([el], deskWidgets(), area()); saveLayout(); } };
       addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
     });
   }
@@ -1972,6 +2011,7 @@ function renderWidgets() {
   $$('.wdg', box).forEach(e => (e._off || []).forEach(f => f()));
   // on a phone they live in the home page; building them here would clamp their desktop spots to the phone
   clear(box, inMobile() ? null : S.L.widgets.map(wd => widgetEl(wd)));
+  if (!inMobile()) { WAREA = area(); deskWidgets().forEach(e => { const p = dev().wpos[e.dataset.w]; if (p && p.a) putWidget(e, p.a); }); clearTimeout(settleT); settleT = setTimeout(() => settleWidgets(true), 5000); } // once they've filled in and have their height
   if (inMobile()) renderMobile(true);
   needData();
 }
@@ -2072,28 +2112,31 @@ function scrollOf(pane) {
 }
 const kv = (...xs) => h('div', { class: 'kv' }, xs.map(x => x instanceof Node ? x : h('span', null, x)));
 const kvf = (k, v) => h('div', { class: 'f' }, h('span', null, k), h('span', null, v == null || v === '' ? h('span', { class: 'faint' }, '—') : v));
+/* clay's words: %held is too old for this kernel and starts again once it's updated,
+   %dead is turned off. uninstalling is that, plus forgetting where it came from */
+const offWhy = d => d.zest === 'live' ? '' : d.zest === 'held' ? 'needs an update' : d.sync || d.paused ? 'suspended' : 'off';
 const zestChip = d => {
   if (!d) return null;
   if (d.blocked) return h('span', { class: 'chip warn' }, 'blocked');
-  if (d.paused) return h('span', { class: 'chip warn' }, 'paused');
-  return d.zest === 'live' ? h('span', { class: 'chip ok' }, 'running') : d.zest === 'held' ? h('span', { class: 'chip' }, 'suspended') : h('span', { class: 'chip bad' }, d.zest);
+  if (d.paused && d.zest === 'live') return h('span', { class: 'chip warn' }, 'paused');
+  return d.zest === 'live' ? h('span', { class: 'chip ok' }, 'running') : h('span', { class: 'chip' + (d.zest === 'held' ? ' warn' : '') }, offWhy(d));
 };
 const srcText = d => d.sync ? d.sync.ship + '/' + d.sync.desk : d.paused ? 'paused' : 'local';
 const copyBtn = text => h('button', { class: 'btn ib', title: 'Copy', onclick: () => { navigator.clipboard.writeText(text).then(() => toast('Copied', 'ok')); } }, icon('copy'));
 async function kiln(act, desk) {
-  const verbs = { suspend: 'Suspend', revive: 'Revive', uninstall: 'Uninstall', pause: 'Pause updates for', resume: 'Resume updates for' };
-  if ((act === 'uninstall' || act === 'suspend') && !await confirmAct(`${verbs[act]} %${desk}?${act === 'uninstall' ? ' Its agents and their state will be removed.' : ''}`)) return;
+  const verbs = { suspend: 'Suspend', revive: 'Turn on', uninstall: 'Uninstall', pause: 'Pause updates for', resume: 'Resume updates for' };
+  if ((act === 'uninstall' || act === 'suspend') && !await confirmAct(`${verbs[act]} %${desk}?${act === 'uninstall' ? ' It stops and gets no more updates. Your ship keeps its data.' : ''}`)) return;
   try { await post(`/kiln/${act}/${desk}`); toast(`${verbs[act]} %${desk}: sent`, 'ok'); }
   catch (e) { toast(`${verbs[act]} %${desk} failed (${e.message})`, 'bad'); }
   [800, 3000, 8000].forEach(t => setTimeout(loadDesks, t));
 }
-function deskActions(d, { compact } = {}) {
+function deskActions(d) {
   const a = appInfo(d.desk), prot = d.desk === 'base' || d.desk === 'vantage';
   return [
     a && launchable(d) ? h('button', { class: 'btn pri', onclick: () => openApp(d.desk) }, 'Open') : null,
-    a && launchable(d) && !compact ? h('button', { class: 'btn', onclick: () => window.open(a.href, '_blank', 'noopener') }, icon('pop'), 'Tab') : null,
-    a && a.href && !compact ? h('button', { class: 'btn', onclick: () => togglePin(d.desk) }, icon('pin'), isPinned(d.desk) ? 'Unpin' : 'Pin') : null,
-    d.zest === 'live' ? h('button', { class: 'btn', disabled: prot, onclick: () => kiln('suspend', d.desk) }, 'Suspend') : h('button', { class: 'btn', onclick: () => kiln('revive', d.desk) }, 'Revive'),
+    a && launchable(d) ? h('button', { class: 'btn', onclick: () => window.open(a.href, '_blank', 'noopener') }, icon('pop'), 'Tab') : null,
+    a && a.href ? h('button', { class: 'btn', onclick: () => togglePin(d.desk) }, icon('pin'), isPinned(d.desk) ? 'Unpin' : 'Pin') : null,
+    d.zest === 'live' ? h('button', { class: 'btn', disabled: prot, onclick: () => kiln('suspend', d.desk) }, 'Suspend') : d.zest === 'dead' ? h('button', { class: 'btn', onclick: () => kiln('revive', d.desk) }, 'Turn on') : null,
     d.sync ? h('button', { class: 'btn', onclick: () => kiln('pause', d.desk), title: 'Stop taking updates from ' + srcText(d) }, 'Pause OTA') : d.paused ? h('button', { class: 'btn', onclick: () => kiln('resume', d.desk) }, 'Resume OTA') : null,
     h('button', { class: 'btn danger', disabled: prot, onclick: () => kiln('uninstall', d.desk) }, 'Uninstall'),
   ];
@@ -2323,115 +2366,39 @@ function codeBlock(text, path) {
   return pre;
 }
 
-/* ---- app center ---- */
-VIEWS.center = (root, w) => {
-  const st = { tab: (w.opts && w.opts.tab) || 'installed', ship: (w.opts && w.opts.ship) || null, q: '' };
-  const pane = h('div', { class: 'pane' });
-  root.append(pane);
-  let shown = '';
-  const draw = () => {
-    const at = shown === st.tab + st.ship && scrollOf(pane); shown = st.tab + st.ship;
-    const body = h('div', { class: 'scroll' });
-    clear(pane,
-      h('div', { class: 'tabs' },
-        h('button', { class: 'tab' + (st.tab === 'installed' ? ' on' : ''), onclick: () => { st.tab = 'installed'; draw(); } }, 'Installed', h('span', { class: 'badge z' }, S.desks.length)),
-        h('button', { class: 'tab' + (st.tab === 'get' ? ' on' : ''), onclick: () => { st.tab = 'get'; draw(); } }, 'Get apps'),
-        h('span', { class: 'grow' }),
-        h('button', { class: 'wb', title: 'Refresh', onclick: () => { loadDesks(); loadAllies(); } }, icon('refresh'))),
-      body);
-    st.tab === 'installed' ? installed(body) : getApps(body);
-    if (at) at();
-  };
-  const installed = b => {
-    const rows = S.desks;
-    add(b, h('table', { class: 't apps' },
-      h('thead', null, h('tr', null, ['', 'App', 'Desk', 'Version', 'Source', 'Status', 'Agents', ''].map(x => h('th', null, x)))),
-      h('tbody', null, rows.map(d => {
-        const k = d.docket || {}, live = d.agents.filter(a => a.live).length;
-        return h('tr', { onclick: e => { if (inMobile() && !e.target.closest('button')) inspect(d.desk); }, oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, [{ label: 'Inspect', icon: 'info', on: () => inspect(d.desk) }, launchable(d) ? { label: 'Open', on: () => openApp(d.desk) } : null]); } },
-          h('td', { style: { width: '28px' } }, appIcon(d.desk, 'sm')),
-          h('td', null, k.title || h('span', { class: 'dim' }, '—')),
-          h('td', { class: 'mono' }, '%' + d.desk),
-          h('td', { class: 'mono dim' }, k.version || ''),
-          h('td', { class: 'mono dim' }, srcText(d)),
-          h('td', null, zestChip(d)),
-          h('td', { class: 'mono dim' }, d.agents.length ? live + '/' + d.agents.length : ''),
-          h('td', { style: { textAlign: 'right' } }, h('span', { class: 'row', style: { justifyContent: 'flex-end' } },
-            h('button', { class: 'btn ib', title: 'Inspect', onclick: () => inspect(d.desk) }, icon('info')),
-            deskActions(d, { compact: true }))));
-      }))));
-  };
-  const getApps = b => {
-    const inp = h('input', { class: 'inp grow', placeholder: '~ship that publishes apps', value: st.ship || '', spellcheck: 'false', onkeydown: e => { if (e.key === 'Enter') look(); } });
-    const look = async () => {
-      const s = inp.value.trim().replace(/^([a-z])/, '~$1');
-      if (!/^~[a-z-]{3,}$/.test(s)) return toast('Not a ship name', 'bad');
-      st.ship = s;
-      if (!S.allies[s]) { try { await post('/ally/' + s); toast('Asking ' + s + ' for its apps…'); } catch (e) { toast('Could not add ' + s, 'bad'); } }
-      draw(); pollTreaties(s);
-    };
-    const allies = Object.keys(S.allies).sort();
-    const side = h('div', { class: 'side' }, h('div', { class: 'row', style: { padding: '6px' } }, inp, h('button', { class: 'btn ib', onclick: look }, icon('search'))),
-      h('div', { class: 'slist' }, allies.map(a => h('div', { class: 'si' + (st.ship === a ? ' on' : ''), onclick: () => { st.ship = a; draw(); pollTreaties(a); } },
-        h('span', { class: 'n mono' }, a), h('span', { class: 'd' }, S.allies[a].length)))));
-    const main = h('div', { class: 'main' }, h('div', { class: 'scroll pad' }, st.ship ? shipApps(st.ship) : h('div', { class: 'empty' }, 'Pick a publisher, or look one up')));
-    b.style.overflow = 'hidden';
-    add(b, h('div', { class: 'split strip col', style: { height: '100%' } }, side, main));
-  };
-  const shipApps = s => {
-    const ts = S.treaties[s];
-    if (!ts) return h('div', { class: 'empty' }, 'Waiting for ' + s + '…');
-    const list = Object.values(ts).sort((a, b) => a.title.localeCompare(b.title));
-    if (!list.length) return h('div', { class: 'empty' }, s + ' publishes no apps (or hasn\'t answered yet)');
-    return h('div', null, h('div', { class: 'lbl sec' }, list.length + ' apps from ' + s),
-      h('div', { class: 'cards' }, list.map(t => {
-        const have = S.byDesk[t.desk], same = have && have.sync && have.sync.ship === s;
-        const ic = h('span', { class: 'ai big', style: { backgroundColor: '#' + (t.color || '0x333').replace(/^0x/, '').replace(/\./g, '').padStart(6, '0') } }, (t.title || '?')[0]);
-        if (t.image && /^https:\/\//.test(t.image)) { const im = new Image(); im.onload = () => { ic.style.backgroundImage = `url("${t.image.replace(/"/g, '%22')}")`; ic.textContent = ''; }; im.src = t.image; }
-        return h('div', { class: 'card' }, ic, h('div', { class: 'grow' },
-          h('div', { class: 'row' }, h('b', { class: 'ell' }, t.title), h('span', { class: 'mono faint' }, '%' + t.desk), h('span', { class: 'grow' }), h('span', { class: 'mono dim' }, t.version)),
-          h('div', { class: 'info' }, t.info),
-          h('div', { class: 'row' },
-            same && have.zest === 'live' ? h('button', { class: 'btn', onclick: () => openApp(t.desk) }, 'Open') :
-              have && have.zest === 'live' ? h('span', { class: 'chip warn', title: 'a desk with this name is installed from ' + srcText(have) }, 'name taken') :
-                h('button', { class: 'btn pri', onclick: () => install(s, t.desk) }, have ? 'Reinstall' : 'Install'),
-            t.website ? h('a', { href: t.website, target: '_blank', rel: 'noopener', class: 'dim' }, 'website') : null,
-            t.license ? h('span', { class: 'faint mono' }, t.license) : null)));
-      })));
-  };
-  const offs = [on('desks', draw), on('treaty', draw)];
-  draw(); loadAllies();
-  if (st.ship) pollTreaties(st.ship);
-  w.onOpts = o => { Object.assign(st, o); draw(); if (o.ship) { const inpE = $('.side .inp', pane); if (inpE) inpE.value = o.ship; } };
-  return () => offs.forEach(f => f());
-};
+/* ---- installing, and what other ships publish (center.js shows it) ---- */
+const GETTING = new Set(); // '~ship/desk' while it installs
 async function install(s, d, then) { // then: once it's running
+  const k = s + '/' + d, end = () => { GETTING.delete(k); emit('treaty'); };
+  GETTING.add(k); emit('treaty');
   try { await post(`/install/${s}/${d}`); toast(`Installing %${d} from ${s}…`, 'ok'); }
-  catch (e) { return toast('Install failed: ' + e.message, 'bad'); }
+  catch (e) { end(); return toast('Install failed: ' + e.message, 'bad'); }
   let n = 0; const t = setInterval(async () => {
     await loadDesks(); n++;
     const x = S.byDesk[d], up = x && x.zest === 'live';
-    if ((up && x.docket && ['glob', 'site'].includes(x.docket.chad)) || n > 40) { clearInterval(t); if (up) then ? then() : toast(`%${d} installed`, 'ok'); else if (then) toast(`%${d} hasn’t arrived from ${s} yet. It will install when they’re online.`); }
+    if ((up && x.docket && ['glob', 'site'].includes(x.docket.chad)) || n > 40) { clearInterval(t); end(); if (up) then ? then() : toast(`%${d} installed`, 'ok'); else if (then) toast(`%${d} hasn’t arrived from ${s} yet. It will install when they’re online.`); }
   }, 3000);
 }
 async function loadAllies() {
-  try { const a = await scry('treaty', '/allies'); S.allies = a.ini || {}; emit('treaty'); } catch { }
+  try {
+    const [a, t] = await Promise.all([scry('treaty', '/allies'), scry('treaty', '/treaties').catch(() => ({}))]), by = {};
+    for (const [k, v] of Object.entries(t.ini || {})) { const [s, d] = k.split('/'); (by[s] = by[s] || {})[v.desk || d] = v; }
+    S.allies = a.ini || {}; Object.assign(S.treaties, by); emit('treaty');
+  } catch { }
 }
-const polling = new Set();
-async function pollTreaties(s) {
-  if (polling.has(s)) return; polling.add(s);
-  for (let i = 0; i < 12; i++) {
-    try {
-      const t = await scry('treaty', '/treaties/' + s);
-      const m = {}; for (const [k, v] of Object.entries(t.ini || {})) m[k] = v;
-      const had = S.treaties[s] && Object.keys(S.treaties[s]).length;
-      S.treaties[s] = m; emit('treaty');
-      if (Object.keys(m).length && (had || i > 0)) break;
-      if (Object.keys(m).length) break;
-    } catch { }
-    await new Promise(r => setTimeout(r, 2500));
-  }
-  polling.delete(s); loadAllies();
+const polling = new Map();
+function pollTreaties(s) { // → once they've answered, or haven't for half a minute
+  if (!polling.has(s)) polling.set(s, (async () => {
+    for (let i = 0; i < 12; i++) {
+      try {
+        const m = {}; for (const [k, v] of Object.entries((await scry('treaty', '/treaties/' + s)).ini || {})) m[v.desk || k.split('/').pop()] = v;
+        S.treaties[s] = m; emit('treaty');
+        if (Object.keys(m).length) break;
+      } catch { }
+      await new Promise(r => setTimeout(r, 2500));
+    }
+  })().finally(() => { polling.delete(s); loadAllies(); }));
+  return polling.get(s);
 }
 
 /* ---- system monitor ---- */

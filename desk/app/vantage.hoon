@@ -534,7 +534,7 @@
     ?:  =([~ %css] ext.rl)
       [(give (respond 'text/css' (file /web/widget/css))) state]
     [(give (respond 'text/javascript' (file /web/widget/js))) state]
-      [?(%terminal %storage %idcard %files %feed %push %sw) ~]
+      [?(%center %terminal %storage %idcard %files %feed %push %sw) ~]
     [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
@@ -824,7 +824,10 @@
     ?+    act  nope
         %suspend    [[(hood %kiln-suspend !>(`desk`d)) (give (status 204))] state]
         %revive     [[(hood %kiln-revive !>(`desk`d)) (give (status 204))] state]
-        %uninstall  [[(hood %kiln-uninstall !>(`desk`d)) (give (status 204))] state]
+        %uninstall
+      :-  [(hood %kiln-uninstall !>(`desk`d)) (give (status 204))]
+      state(paused (~(del by paused) d))
+    ::
         %pause
       ?~  sync.u.p  [(give (status 409)) state]
       :-  [(hood %kiln-pause !>(`desk`d)) (give (status 204))]
