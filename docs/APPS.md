@@ -10,7 +10,8 @@ One file at the top of your desk, the same one that lists [widgets](WIDGETS.md).
 {
   "links": true,
   "search": "/apps/myapp/api/search",
-  "screensaver": "/apps/myapp/screensaver"
+  "screensaver": "/apps/myapp/screensaver",
+  "public": "/myapp"
 }
 ```
 
@@ -23,6 +24,8 @@ One file at the top of your desk, the same one that lists [widgets](WIDGETS.md).
 `url` must be a path on the same ship. Check `authenticated.req` before answering.
 
 **`links`** says that your addresses mean the same thing on every ship, because they name the ship that hosts the thing: `/apps/myapp/~zod/night-drive`. Then a link like that, on any ship's domain, opens in the reader's own copy of your app when they click it in Messages. Only set it if opening an address never changes anything.
+
+**`public`** is a page anyone can open without logging in. Vantage offers it for the visitor page. Without this it tries `/<desk>`. It opens in a frame, so allow `frame-ancestors 'self'`.
 
 **`screensaver`** is a page Vantage shows over its whole window when its user has been away. It gets no clicks or keys, and any of those ends it. Don't hold a wake lock there, so the screen can still sleep. If several apps have one, the user picks in Settings.
 

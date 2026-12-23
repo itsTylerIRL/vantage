@@ -36,6 +36,9 @@
 ::    POST  /api/push/<id>/<act>     on (<- {to, key, toks}) off test
 ::    GET   /api/wall                the desktop's picture
 ::    POST  /api/wall                <- the image, or nothing to remove it
+::    GET   /api/front               what visitors may see
+::    POST  /api/front               <- the same, or nothing to clear it
+::    POST  /api/poster              <- the picture behind the visitors' page
 ::    GET   /api/root                whether we serve /, and who has it now
 ::    POST  /api/root                <- {on: bool, guest: '/path' or ''}
 ::
@@ -45,11 +48,13 @@
 ::  serving /: when on, we bind / and keep it (other apps like %docket
 ::  take it back when they reload, so we check every five minutes).  you
 ::  are sent to /apps/vantage; anyone else to .guest, or to the login page.
+::  when .guest is /apps/vantage/front, visitors get a small desktop of our
+::  own, right at /: /web/front, showing only what's in .front.
 ::
 /-  docket
 /+  default-agent, dbug, server
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5)
 +$  state-0
   $:  %0
       layout=(unit @t)
@@ -105,6 +110,25 @@
       ::  a picture to put behind the desktop
       backdrop=(unit [type=@t data=octs])
   ==
++$  state-5
+  $:  %5
+      layout=(unit @t)
+      paused=(map desk [=ship =desk])
+      root=?
+      guest=@t
+      prev=@tas
+      jobs=(map @ta job)
+      mass=(unit [when=@da txt=@t])
+      busy=?
+      subs=(map @ta caller)
+      alerts=(list alert)
+      due=?
+      backdrop=(unit [type=@t data=octs])
+      ::  the visitors' page: everything it may show, as json, and its picture.
+      ::  a copy the owner made, so nothing else on the ship can end up there
+      front=(unit @t)
+      poster=(unit [type=@t data=octs])
+  ==
 ::  a browser's push address, its public key, and passes it signed for us in
 ::  advance (each good between two unix times), so the ship holds no key.
 ::  .code: what the push service last said
@@ -137,7 +161,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-4
+=|  state-5
 =*  state  -
 ^-  agent:gall
 =<
@@ -156,13 +180,14 @@
   |=  old=vase
   ^-  (quip card _this)
   =/  o  !<(versioned-state old)
-  =/  new=state-4
+  =/  new=state-5
     ?-  -.o
-      %4  o(busy |, due |)
-      %3  [%4 layout.o paused.o root.o guest.o prev.o jobs.o mass.o | ~ ~ | ~]
-      %2  [%4 layout.o paused.o root.o guest.o prev.o ~ ~ | ~ ~ | ~]
-      %1  [%4 layout.o paused.o root.o guest.o %docket ~ ~ | ~ ~ | ~]
-      %0  [%4 layout.o paused.o | '' %docket ~ ~ | ~ ~ | ~]
+      %5  o(busy |, due |)
+      %4  [%5 layout.o paused.o root.o guest.o prev.o jobs.o mass.o | subs.o alerts.o | backdrop.o ~ ~]
+      %3  [%5 layout.o paused.o root.o guest.o prev.o jobs.o mass.o | ~ ~ | ~ ~ ~]
+      %2  [%5 layout.o paused.o root.o guest.o prev.o ~ ~ | ~ ~ | ~ ~ ~]
+      %1  [%5 layout.o paused.o root.o guest.o %docket ~ ~ | ~ ~ | ~ ~ ~]
+      %0  [%5 layout.o paused.o | '' %docket ~ ~ | ~ ~ | ~ ~ ~]
     ==
   :_  this(state new)
   %+  weld
@@ -337,7 +362,7 @@
 ::
 ++  heard
   |=  [app=@ta =cage]
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   =/  desk  ?:(=(%activity app) %groups %landscape)
   =/  j
     %-  mule  |.
@@ -440,7 +465,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   =/  give
     |=  p=simple-payload:http
     ^-  (list card)
@@ -458,6 +483,24 @@
       [(give (login-redirect:gen:server request.req)) state]
     (private give eyre-id req rl site)
   ::
+      ::  the visitors' page. its code is public; what it shows is served once the
+      ::  owner turns it on, and to the owner before that
+      ::
+      [%front ~]
+    ?:  =([~ %js] ext.rl)   [(give (respond 'text/javascript' (file /web/front/js))) state]
+    ?:  =([~ %css] ext.rl)  [(give (respond 'text/css' (file /web/front/css))) state]
+    ?.  |(visible authenticated.req)
+      [(give (login-redirect:gen:server request.req)) state]
+    ?+    ext.rl  [(give not-found:gen:server) state]
+        ~          [(give front-page) state]
+        [~ %json]  [(give (respond 'application/json' (as-octs:mimes:html (fall front '{}')))) state]
+        [~ %jpg]
+      :_  state
+      %-  give
+      ?~  poster  not-found:gen:server
+      [[200 ~[['content-type' type.u.poster] ['cache-control' 'public, max-age=31536000'] ['x-content-type-options' 'nosniff']]] `data.u.poster]
+    ==
+      [%wall ~]  [(give (respond 'text/javascript' (file /web/wall/js))) state]
       [%manifest ~]  [(give (respond 'application/manifest+json' (as-octs:mimes:html manifest))) state]
       [%icon ~]      [(give (respond 'image/svg+xml' (file /web/icon/svg))) state]
       [%icon-192 ~]  [(give (respond 'image/png' (file /web/icon-192/png))) state]
@@ -480,13 +523,29 @@
           req=inbound-request:eyre
           rl=request-line:server
       ==
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   :_  state
   %-  give
   ?.  |(=(~ site.rl) =(~[''] site.rl))  not-found:gen:server
   ?:  authenticated.req  (redirect:gen:server '/apps/vantage/')
-  ?:  =('' guest)  (redirect:gen:server '/~/login?redirect=/apps/vantage/')
+  ?:  visible  front-page
+  ?:  |(=('' guest) =('/apps/vantage/front' guest))  (redirect:gen:server '/~/login?redirect=/apps/vantage/')
   (redirect:gen:server guest)
+::  +visible: are visitors sent to our own page, and is there anything on it?
+::
+++  visible  &(root =('/apps/vantage/front' guest) ?=(^ front))
+::  +front-page: the visitors' page, with the ship's name in for link previews
+::
+++  front-page
+  ^-  simple-payload:http
+  =/  src=tape  (trip .^(@t %cx (bp q.byk.bowl /web/front/html)))
+  =/  us=tape   (scow %p our.bowl)
+  %+  respond  'text/html'
+  %-  as-octt:mimes:html
+  |-  ^-  tape
+  =/  i  (find "~SHIP" src)
+  ?~  i  src
+  :(weld (scag u.i src) us $(src (slag (add 5 u.i) src)))
 ::  +has-root: is / bound to us right now?
 ::
 ++  has-root
@@ -522,7 +581,7 @@
           rl=request-line:server
           site=(list @t)
       ==
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   ?+    site  [(give not-found:gen:server) state]
       ~           [(give (respond 'text/html' (file /web/index/html))) state]
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
@@ -534,7 +593,7 @@
     ?:  =([~ %css] ext.rl)
       [(give (respond 'text/css' (file /web/widget/css))) state]
     [(give (respond 'text/javascript' (file /web/widget/js))) state]
-      [?(%center %terminal %storage %idcard %files %feed %push %sw) ~]
+      [?(%settings %visitors %center %terminal %storage %idcard %files %feed %push %sw) ~]
     [(give (respond 'text/javascript' (file /web/[i.site]/js))) state]
       [%widgets %calendar ~]
     [(give (respond 'text/html' (file /web/widgets/calendar/html))) state]
@@ -562,7 +621,7 @@
           rev=(unit @ud)
           ext=(unit @ta)
       ==
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   =/  get=?  ?=(%'GET' method.request.req)
   =/  post=?  ?=(%'POST' method.request.req)
   =/  nope  [(give (status 400)) state]
@@ -690,6 +749,25 @@
     =/  type  (fall (get-header:http 'content-type' header-list.request.req) '')
     ?.  ?=(?(%'image/jpeg' %'image/png' %'image/webp') type)  [(give (status 415)) state]
     [(give (status 204)) state(backdrop `[type u.body.request.req])]
+  ::
+  ::  what visitors get to see: all of it, and nothing that isn't in here
+  ::
+      [%front ~]
+    ?:  get  [(give (respond 'application/json' (as-octs:mimes:html (fall front 'null')))) state]
+    ?.  post  [(give (status 405)) state]
+    ?~  body.request.req  [(give (status 204)) state(front ~)]
+    ?:  (gth p.u.body.request.req 524.288)  [(give (status 413)) state]
+    =/  j  (de:json:html q.u.body.request.req)
+    ?.  ?=([~ %o *] j)  nope
+    [(give (status 204)) state(front `(en:json:html u.j))]
+  ::
+      [%poster ~]
+    ?.  post  [(give (status 405)) state]
+    ?~  body.request.req  [(give (status 204)) state(poster ~)]
+    ?:  (gth p.u.body.request.req 6.291.456)  [(give (status 413)) state]
+    =/  type  (fall (get-header:http 'content-type' header-list.request.req) '')
+    ?.  ?=(?(%'image/jpeg' %'image/png' %'image/webp') type)  [(give (status 415)) state]
+    [(give (status 204)) state(poster `[type u.body.request.req])]
   ::
       [%desk @ ~]
     =/  d  (slaw %tas i.t.pax)
@@ -943,7 +1021,7 @@
 ::
 ++  commit
   |=  [give=$-(simple-payload:http (list card)) d=desk base=@ud edits=(list edit)]
-  ^-  (quip card state-4)
+  ^-  (quip card state-5)
   =/  say
     |=  [code=@ud key=@t =json]
     =/  p  (jr (pairs:enjs:format [key json]~))

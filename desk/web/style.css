@@ -1069,3 +1069,69 @@ body.mobile .acx { display: none; } /* long-press */
 body.mobile .acs { min-height: 46px; }
 body.mobile .btn.acget, body.mobile .acdh .acts .btn { height: 36px; border-radius: 18px; }
 body.mobile .acdx { width: 40px; height: 40px; }
+
+/* ================= visitors ================= */
+.vis { flex-direction: row; }
+.vsd { width: 330px; flex: none; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding: 14px; border-right: 1px solid var(--line); background: var(--bg2); }
+.vsd > * { flex: none; }
+.vsd .lbl { margin: 10px 0 0; }
+.vsd textarea.inp { height: auto; padding: 6px 8px; resize: vertical; }
+.vsd input[type=color] { width: 32px; height: 24px; padding: 0; border: 0; background: none; }
+.vpv { position: relative; flex: 1; min-width: 0; background: var(--bg); }
+.vpv iframe { width: 100%; height: 100%; border: 0; display: block; }
+.vap { display: flex; align-items: center; gap: 7px; }
+.vap .ai { border-radius: 23%; width: 24px; height: 24px; }
+.vap .mono { max-width: 92px; font-size: 10px; }
+.vmore { display: flex; flex-wrap: wrap; gap: 5px; }
+body.mobile .vsd { width: 100%; border: 0; }
+body.mobile .vpv { display: none; }
+
+/* ================= settings ================= */
+.sset { flex-direction: row; }
+.snav { width: 188px; flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 10px; border-right: 1px solid var(--line); background: var(--bg2); overflow-y: auto; }
+.snav > .inp { flex: none; width: 100%; }
+.snl { display: flex; flex-direction: column; gap: 2px; }
+.snl button { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--text2, var(--text)); text-align: left; }
+.snl button:hover { background: var(--panel2); }
+.snl button.on { background: rgba(var(--acc-rgb), .14); color: var(--acc); }
+.snl i { display: none; color: var(--dim); }
+.sbody { flex: 1; min-width: 0; padding: 14px 18px 24px; }
+.sbody > * { max-width: 620px; }
+.sh { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.sh h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.sbk { display: inline-flex; transform: rotate(180deg); }
+.sgr { margin-bottom: 18px; }
+.sgr > .lbl { display: block; margin: 0 0 6px 4px; }
+.slk { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+.slk:hover { color: var(--acc); }
+.srow { display: flex; align-items: center; gap: 6px 14px; min-height: 38px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel2); }
+.srow:first-child { border-top: 0; }
+.sl { flex: none; max-width: 100%; }
+.sc { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.sc .seg button { padding: 4px 11px; white-space: nowrap; }
+.sc select.inp { max-width: 190px; }
+.sc input[type=text], .sc .inp:not(select) { width: 130px; }
+.sc input[type=range] { width: min(200px, 100%); }
+.sc .accin { width: 28px; height: 20px; border: 0; background: none; padding: 0; }
+.sc .sw { padding: 0; }
+.snote { font-size: 11px; min-height: 0; border-top: 0; padding-top: 0; }
+.swg { flex-wrap: wrap; }
+.swg .btn.on { color: var(--acc); border-color: rgba(var(--acc-rgb), .4); }
+.swx { flex-basis: 100%; }
+.swx:empty { display: none; }
+.swx .si { width: 100%; border: 0; background: none; color: inherit; text-align: left; }
+.sset.slim .snav { width: 100%; border: 0; background: none; }
+.sset.slim .snl { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; gap: 0; }
+.sset.slim .snl button { height: 48px; border-radius: 0; background: var(--panel2); border-top: 1px solid var(--line); padding: 0 14px; }
+.sset.slim .snl button:first-child { border-top: 0; }
+.sset.slim .snl i { display: inline-flex; }
+.sset.slim .sbody { display: none; padding: 12px; }
+.sset.slim.in .sbody { display: block; }
+.sset.slim.in .snav { display: none; }
+.sset.slim.in:has(.snav input:not(:placeholder-shown)) { flex-direction: column; }
+.sset.slim.in .snav:has(input:not(:placeholder-shown)) { display: flex; flex: none; padding-bottom: 0; }
+.sset.slim.in .snav:has(input:not(:placeholder-shown)) .snl { display: none; }
+.sset.slim .srow { flex-wrap: wrap; min-height: 46px; }
+.sset.slim .sc:has(.seg) { flex-basis: 100%; }
+.sset.slim .sc .seg { flex: 1; }
+.sset.slim .sc .seg button { padding: 9px 3px; }
