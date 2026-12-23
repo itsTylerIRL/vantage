@@ -1096,6 +1096,29 @@
 ++  pikes
   ^-  (map desk pike)
   .^((map desk pike) %gx (bp %hood /kiln/pikes/kiln-pikes))
+::  +coming: the kernel %base has ready and is waiting to run, if any.  what
+::  desks have queued says nothing by itself: it's kept after they're suspended
+::
+++  coming
+  |=  ps=(map desk pike)
+  ^-  (unit @ud)
+  =/  b  (~(get by ps) %base)
+  ?~  b  ~
+  =/  ks=(list @ud)
+    (murn ~(tap in wic.u.b) |=(w=weft ?.(&(=(%zuse lal.w) (lth num.w zuse)) ~ `num.w)))
+  ?~  ks  ~
+  `(roll t.ks |=([a=@ud b=_i.ks] (min a b)))
+::  +stuck: is it running, with no version for that kernel?  that's what holds
+::  the kernel back
+::
+++  stuck
+  |=  [next=(unit @ud) d=desk p=pike]
+  ^-  ?
+  ?&  ?=(^ next)
+      !=(%base d)
+      ?=(%live zest.p)
+      !(~(has in wic.p) [%zuse u.next])
+  ==
 ::
 ++  charges
   ^-  (map desk charge:docket)
@@ -1158,9 +1181,11 @@
 ++  desks-json
   ^-  json
   =,  enjs:format
-  =/  ch  charges
+  =/  ch    charges
+  =/  ps    pikes
+  =/  next  (coming ps)
   :-  %a
-  %+  turn  ~(tap by pikes)
+  %+  turn  ~(tap by ps)
   |=  [d=desk p=pike]
   =/  ag  (bill d)
   %-  pairs
@@ -1169,7 +1194,7 @@
       hash+s+(scot %uv hash.p)
       sync+?~(sync.p ~ (pairs ~[ship+s+(scot %p ship.u.sync.p) desk+s+desk.u.sync.p]))
       paused+b+(~(has by paused) d)
-      blocked+b+?=(^ wic.p)
+      blocked+b+(stuck next d p)
       docket+(docket-json d (~(get by ch) d))
       agents+a+(turn ag |=(a=dude:gall (pairs ~[name+s+a live+b+(running a)])))
   ==
@@ -1248,9 +1273,9 @@
       %+  turn  (sort kel |=([a=weft b=weft] (gth num.a num.b)))
       |=(w=weft s+(crip "{(trip lal.w)} {(scow %ud num.w)}"))
       :-  %blocked
-      :-  %a
-      %+  turn  ~(tap in wic.u.p)
-      |=([l=@tas k=@ud] s+(crip "{(trip l)} {(scow %ud k)}"))
+      =/  next  (coming pikes)
+      ?.  &(?=(^ next) (stuck next d u.p))  a+~
+      a+~[s+(crip "zuse {(scow %ud u.next)}")]
       :-  %agents
       :-  %a
       %+  turn  ag
@@ -1364,8 +1389,9 @@
 ++  vitals-json
   ^-  json
   =,  enjs:format
-  =/  pk  pikes
-  =/  ps  ~(tap by pk)
+  =/  pk    pikes
+  =/  ps    ~(tap by pk)
+  =/  next  (coming pk)
   =/  live=(list [desk pike])  (skim ps |=([d=desk p=pike] ?=(%live zest.p)))
   =/  dudes=(list dude:gall)  (zing (turn live |=([d=desk *] (bill d))))
   =/  peers=@ud
@@ -1406,7 +1432,7 @@
       ?~(bs ~ s+(crip "{(scow %p ship.u.bs)}/{(trip desk.u.bs)}"))
       desks+(numb (lent ps))
       ['desksLive' (numb (lent live))]
-      ['desksBlocked' (numb (lent (skim ps |=([d=desk p=pike] ?=(^ wic.p)))))]
+      ['desksBlocked' (numb (lent (skim ps |=([d=desk p=pike] (stuck next d p)))))]
       ['desksSyncing' (numb (lent (skim live |=([d=desk p=pike] ?=(^ sync.p)))))]
       agents+(numb (lent dudes))
       ['agentsLive' (numb (lent (skim dudes |=(a=dude:gall (running a)))))]
