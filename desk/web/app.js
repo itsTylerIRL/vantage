@@ -1020,7 +1020,7 @@ function logoMenu(btn) {
     { label: 'App Center', icon: 'store', on: () => openSys('center') },
     { label: 'System Monitor', icon: 'pulse', on: () => openSys('monitor') },
     { label: 'Settings', icon: 'gear', on: () => openSys('settings') },
-    { label: 'Screensaver', icon: 'moon', on: () => SAVER.app() ? SAVER.start(true) : askSaver() },
+    { label: 'Screensaver', icon: 'moon', on: () => SAVER.app() ? SAVER.start() : askSaver() },
     '-',
     { label: 'Open launcher', icon: 'grid', k: 'Ctrl K', on: openLauncher },
     { label: inMobile() ? 'Home' : 'Show desktop', icon: 'home', on: showDesktop },
@@ -1597,7 +1597,7 @@ addEventListener('keydown', globalKeys, true);
    an app draws it ("screensaver" in its vantage.json); we decide when. anything you do
    ends it, and does nothing else: the key or click never reaches what's underneath */
 const SAVER = (() => {
-  let last = Date.now(), el = null, t0 = 0, at = null, was = null, full = false, going = false;
+  let last = Date.now(), el = null, t0 = 0, at = null, was = null, going = false;
   const EVS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'], docs = new Set();
   // %drift from before it had a vantage.json works too
   const all = () => [...new Set([...Object.keys(S.savers || {}), 'drift'])].filter(d => S.byDesk[d] && S.byDesk[d].zest === 'live' && S.byDesk[d].docket);
@@ -1606,7 +1606,7 @@ const SAVER = (() => {
   function acted(e) {
     if (!e.isTrusted) return;
     if (!el) { last = Date.now(); return; }
-    if (e.type === 'pointermove') { // a nudge of the desk isn't someone coming back, nor is going full screen
+    if (e.type === 'pointermove') { // a nudge of the desk isn't someone coming back
       if (Date.now() - t0 < 800 || !at) { at = [e.screenX, e.screenY]; return; }
       if (Math.hypot(e.screenX - at[0], e.screenY - at[1]) < 8) return;
     } else { if (e.cancelable) e.preventDefault(); e.stopImmediatePropagation(); }
@@ -1620,22 +1620,19 @@ const SAVER = (() => {
     const f = document.activeElement; if (f && f.tagName === 'IFRAME') try { return !f.contentDocument; } catch { return true; }
     return false;
   };
-  function start(asked) {
+  function start() { // fills vantage's own page, never the whole monitor
     const d = app(), url = (S.savers || {})[d] || (d && '/apps/drift?saver=1'); if (el || !d) return;
     closePop(); closeLauncher(); was = document.activeElement; t0 = Date.now(); at = null; going = false;
     const fr = h('iframe', { src: url, tabindex: -1, title: 'Screensaver' }), me = el = h('div', { id: 'saver', tabindex: -1 }, fr);
     fr.addEventListener('load', () => { let ok = false; try { ok = fr.contentWindow.location.pathname === new URL(url, location.origin).pathname; } catch { } if (ok) me.classList.add('on'); else if (el === me) stop(); }); // the login page, say
     document.body.append(el); el.focus({ preventScroll: true });
     setTimeout(() => { if (el === me) WALL.run(false, false); }, 1500); // nobody can see it
-    full = false; if (asked && el.requestFullscreen && !TOUCH.matches) el.requestFullscreen().then(() => { if (el === me) full = true; }, () => { });
   }
   function stop() {
     if (!el || going) return; going = true; const me = el, back = was;
-    if (full && document.fullscreenElement) document.exitFullscreen().catch(() => { });
     me.classList.remove('on'); me.classList.add('out'); const p = S.L.prefs; WALL.run((WALLS.includes(p.wall) ? p.wall : 'isoline') === 'isoline' && !FRAMED, p.motion !== false);
     setTimeout(() => { me.remove(); if (el === me) el = null; if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); }, 450); // still there to catch the click
   }
-  document.addEventListener('fullscreenchange', () => { if (el && full && !document.fullscreenElement) stop(); });
   watch(document);
   setInterval(() => {
     if (!S.L || !S.desks.length || el || FRAMED || inMobile()) return;
@@ -1649,7 +1646,7 @@ const SAVER = (() => {
 /* they want a screensaver, and there's no app to draw one */
 function askSaver() {
   const old = S.byDesk.drift, scrim = h('div', { class: 'askv', onclick: e => { if (e.target === scrim) shut(); } });
-  const shut = () => scrim.remove(), ready = () => richToast('drift', 'Drift is ready', () => SAVER.start(true), 'Try it', 15000);
+  const shut = () => scrim.remove(), ready = () => richToast('drift', 'Drift is ready', () => SAVER.start(), 'Try it', 15000);
   const get = async () => {
     shut();
     if (!old) return install('~nosfyl', 'drift', ready);
@@ -2548,7 +2545,7 @@ VIEWS.settings = (root, w) => {
 
       h('div', { class: 'lbl sec', id: 'set-saver' }, 'Screensaver'),
       kvf('Start after', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('div', { class: 'seg', style: { width: '380px' } }, [[0, 'never'], [2, '2 min'], [5, '5'], [10, '10'], [20, '20'], [60, '1 hour']].map(([v, l]) => h('button', { class: SAVER.mins() === v ? 'on' : '', onclick: () => { p.saver = v; commit(); if (v && !SAVER.app()) askSaver(); } }, l))),
-        SAVER.app() ? h('button', { class: 'btn', onclick: () => SAVER.start(true) }, 'Try it') : h('button', { class: 'btn', onclick: () => askSaver() }, 'Install Drift'))),
+        SAVER.app() ? h('button', { class: 'btn', onclick: () => SAVER.start() }, 'Try it') : h('button', { class: 'btn', onclick: () => askSaver() }, 'Install Drift'))),
       SAVER.all().length > 1 ? kvf('Shown by', h('select', { class: 'inp', onchange: e => { p.saverApp = e.target.value; commit(); } }, SAVER.all().map(d => h('option', { value: d, selected: d === SAVER.app() }, (appInfo(d) || {}).title || d)))) : null,
 
       h('div', { class: 'lbl sec', id: 'set-clocks' }, 'World clocks'),
