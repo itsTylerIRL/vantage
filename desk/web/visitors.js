@@ -45,19 +45,20 @@ async function bakeSigil(accent, me = our()) {
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
   } catch { return null; }
 }
-/* link previews (discord and so on) want a png and the ship's full address */
+/* link previews (discord, tlon) want a png and the ship's full address. tlon crops pictures to 2:1, so the sigil sits in a wide field of its own colour */
 async function bakeCard(sigil) {
   try {
     const i = new Image(); await new Promise((ok, no) => { i.onload = ok; i.onerror = no; i.src = sigil; });
-    const cv = h('canvas', { width: 512, height: 512 }); cv.getContext('2d').drawImage(i, 0, 0, 512, 512); return cv.toDataURL('image/png');
+    const cv = h('canvas', { width: 1024, height: 512 }), g = cv.getContext('2d'); g.drawImage(i, 256, 0, 512, 512);
+    const [r, gr, b] = g.getImageData(260, 4, 1, 1).data; g.fillStyle = `rgb(${r},${gr},${b})`; g.fillRect(0, 0, 1024, 512); g.drawImage(i, 256, 0, 512, 512); return cv.toDataURL('image/png');
   } catch { return null; }
 }
 const publicAt = () => location.protocol === 'https:' && /\.[a-z]{2,}$/i.test(location.hostname) && !/\.(local|lan|home|internal|localhost|ts\.net)$/i.test(location.hostname) ? location.origin : null;
-async function dressLink(F) { F.card = F.sigil ? await bakeCard(F.sigil) : null; const at = publicAt(); if (at) F.at = at; }
-/* pages saved before previews had pictures get theirs without a visit to the editor */
+async function dressLink(F) { F.card = F.sigil ? await bakeCard(F.sigil) : null; F.wide = F.card ? 'y' : null; const at = publicAt(); if (at) F.at = at; }
+/* pages saved before previews had (wide) pictures get theirs without a visit to the editor */
 async function mendFront() {
   if ([...WM.wins.values()].some(w => w.kind === 'visitors')) return;
-  const F = await api('/front').catch(() => null); if (!F || typeof F !== 'object' || !F.sigil || F.card) return;
+  const F = await api('/front').catch(() => null); if (!F || typeof F !== 'object' || !F.sigil || F.card && F.wide) return;
   await dressLink(F); if (F.card && ![...WM.wins.values()].some(w => w.kind === 'visitors')) await post('/front', F).catch(() => { });
 }
 if (!FRAMED && !/[?&]nosave/.test(location.search)) setTimeout(mendFront, 9000);
@@ -172,7 +173,7 @@ VIEWS.visitors = root => {
     const fresh = !F || typeof F !== 'object', want = VIS_ON || isOn(); VIS_ON = false;
     F = fresh ? { v: 1, accent: SHUF.accent(), accent2: p.accent2, light: !!p.light, wall: 'isoline', clock: true, apps: [], ...await aboutMe() } : { apps: [], ...F };
     const vt = S.vitals || {}; F.rank = RANKS[vt.class] || ''; F.sponsor = vt.sponsor && vt.sponsor !== our() ? vt.sponsor : '';
-    const bare = !F.card || !F.at && publicAt(); await tint(); draw(); show(); if (!fresh && bare) later();
+    const bare = !F.card || !F.wide || !F.at && publicAt(); await tint(); draw(); show(); if (!fresh && bare) later();
     const ds = S.desks.filter(d => d.zest === 'live' && d.docket && d.desk !== 'vantage'), out = []; let i = 0;
     await Promise.all([...Array(4)].map(async () => { while (i < ds.length && !gone) { const d = ds[i++].desk, u = await publicPage(d); if (u) out.push([d, u]); } }));
     out.sort((a, b) => a[1].localeCompare(b[1]));

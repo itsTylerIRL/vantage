@@ -614,7 +614,7 @@
       %+  weld
         (tag "property=\"og:image\"" "{base}/apps/vantage/front.png?v={(a-co:co (mug card))}")
       %+  weld
-        (tag "property=\"og:image:width\"" "512")
+        (tag "property=\"og:image:width\"" ?:(=('y' (front-text 'wide')) "1024" "512"))
       (tag "property=\"og:image:height\"" "512")
     ==
   =/  i  (find "~META" src)
