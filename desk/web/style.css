@@ -972,3 +972,15 @@ body.mobile button.chip { height: 28px; padding: 0 10px; }
 .shl { max-height: min(300px, 40vh); overflow: auto; border-top: 1px solid var(--line); }
 .shl.busy { opacity: .5; pointer-events: none; }
 .lrow .ell { min-width: 0; }
+
+/* screensaver, and the question about getting one */
+#saver { position: fixed; inset: 0; z-index: 99990; background: #000; opacity: 0; cursor: none; outline: 0; transition: opacity 1.2s ease; }
+#saver.on { opacity: 1; }
+#saver.out { transition-duration: .4s; }
+#saver iframe { width: 100%; height: 100%; border: 0; pointer-events: none; background: #000; }
+.askv { position: fixed; inset: 0; z-index: 9600; display: grid; place-items: center; background: rgb(0 0 0 / .45); }
+.askb { width: min(300px, calc(100vw - 24px)); padding: 20px 18px 16px; text-align: center; background: var(--panel); border: 1px solid var(--line2); border-radius: var(--r-box); box-shadow: 0 18px 50px rgb(0 0 0 / .6); }
+.askb > .ico { display: block; width: 30px; height: 30px; margin: 0 auto 8px; }
+.askb > .ico svg { width: 100%; height: 100%; }
+.askb p { margin: 6px 0 14px; }
+.askb .row { justify-content: center; }

@@ -748,6 +748,7 @@ function hookFrame(w, fr) {
     cw.addEventListener('pagehide', () => dropApp(w));
     doc.addEventListener('pointerdown', () => { closePop(); focusWin(w); }, true);
     doc.addEventListener('keydown', globalKeys, true);
+    SAVER.watch(doc);
     const upd = () => {
       try {
         const loc = cw.location;
@@ -1019,6 +1020,7 @@ function logoMenu(btn) {
     { label: 'App Center', icon: 'store', on: () => openSys('center') },
     { label: 'System Monitor', icon: 'pulse', on: () => openSys('monitor') },
     { label: 'Settings', icon: 'gear', on: () => openSys('settings') },
+    { label: 'Screensaver', icon: 'moon', on: () => SAVER.app() ? SAVER.start(true) : askSaver() },
     '-',
     { label: 'Open launcher', icon: 'grid', k: 'Ctrl K', on: openLauncher },
     { label: inMobile() ? 'Home' : 'Show desktop', icon: 'home', on: showDesktop },
@@ -1578,6 +1580,7 @@ function tileMenu(a, x, y, dir) {
   ]);
 }
 function globalKeys(e) {
+  if (SAVER.on) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); openLauncher(); return; }
   if (e.key === 'Escape') { if (dropBack) dropBack(); else if (popEl) closePop(); else if (DIR) closeDir(); else if (LAUNCH) closeLauncher(); return; }
@@ -1589,6 +1592,76 @@ function globalKeys(e) {
   }
 }
 addEventListener('keydown', globalKeys, true);
+
+/* ================= screensaver =================
+   an app draws it ("screensaver" in its vantage.json); we decide when. anything you do
+   ends it, and does nothing else: the key or click never reaches what's underneath */
+const SAVER = (() => {
+  let last = Date.now(), el = null, t0 = 0, at = null, was = null, full = false, going = false;
+  const EVS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'], docs = new Set();
+  // %drift from before it had a vantage.json works too
+  const all = () => [...new Set([...Object.keys(S.savers || {}), 'drift'])].filter(d => S.byDesk[d] && S.byDesk[d].zest === 'live' && S.byDesk[d].docket);
+  const app = () => { const a = all(), p = S.L.prefs.saverApp; return a.includes(p) ? p : a.includes('drift') ? 'drift' : a[0]; };
+  const mins = () => +S.L.prefs.saver || 0; // off until they pick a time
+  function acted(e) {
+    if (!e.isTrusted) return;
+    if (!el) { last = Date.now(); return; }
+    if (e.type === 'pointermove') { // a nudge of the desk isn't someone coming back, nor is going full screen
+      if (Date.now() - t0 < 800 || !at) { at = [e.screenX, e.screenY]; return; }
+      if (Math.hypot(e.screenX - at[0], e.screenY - at[1]) < 8) return;
+    } else { if (e.cancelable) e.preventDefault(); e.stopImmediatePropagation(); }
+    last = Date.now(); stop();
+  }
+  function watch(doc) { if (docs.has(doc)) return; for (const d of docs) if (!d.defaultView) docs.delete(d); docs.add(doc); for (const ev of EVS) doc.addEventListener(ev, acted, { capture: true, passive: false }); }
+  /* watching something, or in an app we can't see into */
+  const busy = () => {
+    if (document.fullscreenElement) return true;
+    for (const d of docs) try { if (d.defaultView && (d.fullscreenElement || [...d.querySelectorAll('video')].some(v => !v.paused && !v.ended && !v.muted))) return true; } catch { }
+    const f = document.activeElement; if (f && f.tagName === 'IFRAME') try { return !f.contentDocument; } catch { return true; }
+    return false;
+  };
+  function start(asked) {
+    const d = app(), url = (S.savers || {})[d] || (d && '/apps/drift?saver=1'); if (el || !d) return;
+    closePop(); closeLauncher(); was = document.activeElement; t0 = Date.now(); at = null; going = false;
+    const fr = h('iframe', { src: url, tabindex: -1, title: 'Screensaver' }), me = el = h('div', { id: 'saver', tabindex: -1 }, fr);
+    fr.addEventListener('load', () => { let ok = false; try { ok = fr.contentWindow.location.pathname === new URL(url, location.origin).pathname; } catch { } if (ok) me.classList.add('on'); else if (el === me) stop(); }); // the login page, say
+    document.body.append(el); el.focus({ preventScroll: true });
+    setTimeout(() => { if (el === me) WALL.run(false, false); }, 1500); // nobody can see it
+    full = false; if (asked && el.requestFullscreen && !TOUCH.matches) el.requestFullscreen().then(() => { if (el === me) full = true; }, () => { });
+  }
+  function stop() {
+    if (!el || going) return; going = true; const me = el, back = was;
+    if (full && document.fullscreenElement) document.exitFullscreen().catch(() => { });
+    me.classList.remove('on'); me.classList.add('out'); const p = S.L.prefs; WALL.run((WALLS.includes(p.wall) ? p.wall : 'isoline') === 'isoline' && !FRAMED, p.motion !== false);
+    setTimeout(() => { me.remove(); if (el === me) el = null; if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); }, 450); // still there to catch the click
+  }
+  document.addEventListener('fullscreenchange', () => { if (el && full && !document.fullscreenElement) stop(); });
+  watch(document);
+  setInterval(() => {
+    if (!S.L || !S.desks.length || el || FRAMED || inMobile()) return;
+    const away = Date.now() - last, m = mins();
+    if (!m || document.hidden || away < m * 60e3 || busy()) return;
+    start();
+  }, 1000);
+  document.addEventListener('visibilitychange', () => { last = Date.now(); });
+  return { all, app, mins, start, stop, watch, get on() { return !!el; }, idle(ms) { last = Date.now() - ms; } };
+})();
+/* they want a screensaver, and there's no app to draw one */
+function askSaver() {
+  const old = S.byDesk.drift, scrim = h('div', { class: 'askv', onclick: e => { if (e.target === scrim) shut(); } });
+  const shut = () => scrim.remove(), ready = () => richToast('drift', 'Drift is ready', () => SAVER.start(true), 'Try it', 15000);
+  const get = async () => {
+    shut();
+    if (!old) return install('~nosfyl', 'drift', ready);
+    try { await post('/kiln/revive/drift'); } catch { return toast('Could not start %drift', 'bad'); }
+    for (let i = 0; i < 10 && !SAVER.app(); i++) { await new Promise(r => setTimeout(r, 1500)); await loadDesks(); } if (SAVER.app()) ready();
+  };
+  const yes = h('button', { class: 'btn pri', onclick: get }, old ? 'Turn on' : 'Install');
+  add(scrim, h('div', { class: 'askb', role: 'dialog', 'aria-label': 'Screensaver' }, icon('moon', 'acc'), h('b', null, 'Add a screensaver?'),
+    h('p', { class: 'dim' }, old ? 'Drift is suspended on your ship. Turn it back on to see it when you’re away.' : 'Drift is a small app from ~nosfyl: starfields, nebulas and sigils when you’re away.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: shut }, 'Cancel'), yes)));
+  document.body.append(scrim); scrim.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); shut(); } }); yes.focus();
+}
 
 /* ================= widgets ================= */
 const WX = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Rime fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Violent showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorm', 96: 'Thunder + hail', 99: 'Thunder + hail' };
@@ -1702,10 +1775,11 @@ async function loadAppWidgets(force) {
   let raw;
   try { raw = await api('/widgets'); } catch { if (!S.widgets) S.widgets = {}; return; }
   widgetsFor = key;
-  const out = {}; S.links = {}; S.search = {};
+  const out = {}; S.links = {}; S.search = {}; S.savers = {};
   for (const [desk, m] of Object.entries(raw || {})) {
     if (m && m.links === true) S.links[desk] = true;
     if (m && isLocal(m.search)) S.search[desk] = m.search;
+    if (m && isLocal(m.screensaver)) S.savers[desk] = m.screensaver;
     const ok = (Array.isArray(m && m.widgets) ? m.widgets : []).slice(0, 12).filter(x => {
       const good = x && /^[a-z0-9-]+$/i.test(x.id || '') && typeof x.title === 'string' && x.title && (isLocal(x.url) || isLocal(x.data));
       if (!good) console.warn(`%${desk} vantage.json: skipped a widget (needs an id, a title, and a local url or data path)`, x);
@@ -2321,21 +2395,21 @@ VIEWS.center = (root, w) => {
             t.license ? h('span', { class: 'faint mono' }, t.license) : null)));
       })));
   };
-  const install = async (s, d) => {
-    try { await post(`/install/${s}/${d}`); toast(`Installing %${d} from ${s}…`, 'ok'); }
-    catch (e) { return toast('Install failed: ' + e.message, 'bad'); }
-    let n = 0; const t = setInterval(async () => {
-      await loadDesks(); n++;
-      const x = S.byDesk[d];
-      if ((x && x.zest === 'live' && x.docket && ['glob', 'site'].includes(x.docket.chad)) || n > 40) { clearInterval(t); if (x && x.zest === 'live') toast(`%${d} installed`, 'ok'); }
-    }, 3000);
-  };
   const offs = [on('desks', draw), on('treaty', draw)];
   draw(); loadAllies();
   if (st.ship) pollTreaties(st.ship);
   w.onOpts = o => { Object.assign(st, o); draw(); if (o.ship) { const inpE = $('.side .inp', pane); if (inpE) inpE.value = o.ship; } };
   return () => offs.forEach(f => f());
 };
+async function install(s, d, then) { // then: once it's running
+  try { await post(`/install/${s}/${d}`); toast(`Installing %${d} from ${s}…`, 'ok'); }
+  catch (e) { return toast('Install failed: ' + e.message, 'bad'); }
+  let n = 0; const t = setInterval(async () => {
+    await loadDesks(); n++;
+    const x = S.byDesk[d], up = x && x.zest === 'live';
+    if ((up && x.docket && ['glob', 'site'].includes(x.docket.chad)) || n > 40) { clearInterval(t); if (up) then ? then() : toast(`%${d} installed`, 'ok'); else if (then) toast(`%${d} hasn’t arrived from ${s} yet. It will install when they’re online.`); }
+  }, 3000);
+}
 async function loadAllies() {
   try { const a = await scry('treaty', '/allies'); S.allies = a.ini || {}; emit('treaty'); } catch { }
 }
@@ -2471,6 +2545,11 @@ VIEWS.settings = (root, w) => {
       kvf('Clock', h('span', { class: 'row', style: { gap: '16px' } }, toggle('h24', '24-hour'), toggle('seconds', 'Seconds'))),
       kvf('Widgets', h('span', { class: 'row', style: { gap: '16px' } }, toggle('widgets', 'Show on desktop'), toggle('motion', 'Animated wallpaper'))),
       kvf('Units', seg('units', [['f', '°F · mph'], ['c', '°C · km/h']])),
+
+      h('div', { class: 'lbl sec', id: 'set-saver' }, 'Screensaver'),
+      kvf('Start after', h('span', { class: 'row', style: { flexWrap: 'wrap' } }, h('div', { class: 'seg', style: { width: '380px' } }, [[0, 'never'], [2, '2 min'], [5, '5'], [10, '10'], [20, '20'], [60, '1 hour']].map(([v, l]) => h('button', { class: SAVER.mins() === v ? 'on' : '', onclick: () => { p.saver = v; commit(); if (v && !SAVER.app()) askSaver(); } }, l))),
+        SAVER.app() ? h('button', { class: 'btn', onclick: () => SAVER.start(true) }, 'Try it') : h('button', { class: 'btn', onclick: () => askSaver() }, 'Install Drift'))),
+      SAVER.all().length > 1 ? kvf('Shown by', h('select', { class: 'inp', onchange: e => { p.saverApp = e.target.value; commit(); } }, SAVER.all().map(d => h('option', { value: d, selected: d === SAVER.app() }, (appInfo(d) || {}).title || d)))) : null,
 
       h('div', { class: 'lbl sec', id: 'set-clocks' }, 'World clocks'),
       L.clocks.map((c, i) => h('div', { class: 'f' }, h('span', null, c.label), h('span', { class: 'row' }, h('span', { class: 'mono dim grow' }, c.tz + '  ' + tzOffset(c.tz)),
