@@ -1,9 +1,9 @@
 :~  title+'Vantage'
     info+'A desktop for your ship: windows, a launcher, a taskbar and tray, widgets, and an inspector for every desk (details, agents, access, files and history).'
     color+0xff.ffff
-    image+'https://raw.githubusercontent.com/itsTylerIRL/vantage/main/desk/web/icon.svg'
-    version+[0 7 12]
-    website+'https://github.com/itsTylerIRL/vantage'
+    image+'https://raw.githubusercontent.com/nosfyl/vantage/main/desk/web/icon.svg'
+    version+[0 7 13]
+    website+'https://github.com/nosfyl/vantage'
     license+'MIT'
     base+'vantage'
     site+/apps/vantage

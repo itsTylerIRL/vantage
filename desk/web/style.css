@@ -1163,3 +1163,9 @@ html.nomark #wallmark { display: none; }
 .vln b { color: var(--acc); font-weight: 600; }
 .vln span { font-size: 11px; white-space: pre-line; }
 .vln img { width: 56px; height: 56px; flex: none; border-radius: calc(5px * var(--rk)); }
+.vlk select { width: 104px; flex: none; }
+.vlh { display: flex; align-items: center; min-width: 0; position: relative; }
+.vlh .inp { width: 100%; min-width: 0; }
+.vlh span { position: absolute; left: 9px; color: var(--acc); pointer-events: none; }
+.vlh span + .inp { padding-left: 21px; }
+.vlk .inp.bad { border-color: var(--bad); }

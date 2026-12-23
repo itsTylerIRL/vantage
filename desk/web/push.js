@@ -17,7 +17,7 @@ const PUSH = (() => {
   async function passes(key, endpoint) {
     const enc = o => b64(new TextEncoder().encode(JSON.stringify(o))), head = enc({ typ: 'JWT', alg: 'ES256' }), aud = new URL(endpoint).origin, t0 = Math.floor(Date.now() / 1000) - 3600;
     return Promise.all([...Array(N)].map(async (_, i) => {
-      const from = t0 + i * HALF, body = head + '.' + enc({ aud, exp: from + 82800, sub: 'https://github.com/itsTylerIRL/vantage' });
+      const from = t0 + i * HALF, body = head + '.' + enc({ aud, exp: from + 82800, sub: 'https://github.com/nosfyl/vantage' });
       return [from, from + HALF + 600, body + '.' + b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(body)))];
     }));
   }

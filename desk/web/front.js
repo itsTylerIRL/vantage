@@ -58,6 +58,15 @@
   addEventListener('popstate', () => { if (PHONE.matches && top) home(); }); // back shows the icons again
   addEventListener('blur', () => setTimeout(() => { for (const w of wins.values()) if (document.activeElement === w.el.querySelector('iframe') && top !== w) focus(w); }));
 
+  /* ---- links: a mark and a handle ---- */
+  const MARKS = {
+    x: ['X', '@', 'M18.9 1.15h3.68l-8.04 9.19L24 22.85h-7.41l-5.8-7.59-6.64 7.59H.47l8.6-9.83L0 1.15h7.59l5.25 6.94ZM17.61 20.64h2.04L6.49 3.24H4.3Z'],
+    github: ['GitHub', '@', 'M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3'],
+    remilia: ['RemiliaNET', '~', 'M4 2h9.2c4.3 0 7 2.3 7 6.1 0 2.9-1.6 4.9-4.3 5.7L21.4 22h-5l-4.9-7.6H8.4V22H4ZM8.4 5.6v5.3h4.4c1.9 0 3-1 3-2.7s-1.1-2.6-3-2.6Z'],
+  };
+  const mark = k => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (!MARKS[k]) s.setAttribute('class', 'ln'); p.setAttribute('fill-rule', 'evenodd'); p.setAttribute('d', MARKS[k] ? MARKS[k][2] : 'M3 12h18M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 3c5 5 5 13 0 18c-5-5-5-13 0-18'); s.append(p); return s; };
+  const said = l => MARKS[l.kind] && typeof l.handle === 'string' && l.handle ? MARKS[l.kind][1] + l.handle : l.url.replace(/^https?:\/\/(www\.)?|\/$/g, '');
+
   /* ---- the page ---- */
   const rgb = c => /^#[\da-f]{6}$/i.test(c) ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : [139, 233, 253];
   const lum = c => c.map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], 0);
@@ -72,10 +81,12 @@
     const face = pic(D.sigil) ? D.sigil : null, name = D.name || SHORT, str = x => typeof x === 'string' && x.trim() ? x : null; document.title = name;
     $('#who').replaceChildren(...[face && h('img', { src: face, alt: '' }), h('span', {}, SHORT)].filter(Boolean)); $('#who').title = SHIP; $('#who').onclick = home;
     const id = h('button', { class: 'ship', title: 'Copy', onclick: () => navigator.clipboard && navigator.clipboard.writeText(SHIP).then(() => { id.classList.add('ok'); setTimeout(() => id.classList.remove('ok'), 900); }, () => { }) }, SHIP);
+    const links = (Array.isArray(D.links) ? D.links : []).filter(l => l && away(l.url)).slice(0, 4);
+    const facts = str(D.rank) && h('div', { class: 'facts' }, h('span', {}, D.rank), str(D.sponsor) && h('span', {}, 'sponsor ' + D.sponsor));
     const band = h('div', { class: 'band' }, face && h('img', { src: face, alt: '' }));
     $('#home').replaceChildren(h('article', { class: 'card' + (face ? '' : ' bare') }, band, face && h('img', { class: 'face', src: face, alt: SHIP }),
-      h('div', { class: 'who' }, h('h1', {}, name), id, str(D.status) && h('div', { class: 'status' }, D.status), str(D.about) && h('p', { class: 'say' }, D.about),
-        str(D.rank) && h('div', { class: 'facts' }, h('span', {}, D.rank), str(D.sponsor) && h('span', {}, 'sponsor ', h('b', {}, D.sponsor)))),
+      h('div', { class: 'who' }, h('h1', {}, name), name !== SHIP && id, facts, str(D.status) && h('div', { class: 'status' }, D.status), str(D.about) && h('p', { class: 'say' }, D.about),
+        links.length ? h('div', { class: 'links' }, links.map(l => h('a', { href: l.url, target: '_blank', rel: 'me noopener', title: MARKS[l.kind] ? MARKS[l.kind][0] : l.url }, mark(l.kind), h('span', {}, said(l))))) : null),
       D.apps.length ? h('div', { class: 'apps' }, D.apps.map(a => h('a', { class: 'app', href: a.href, title: a.title, ...(away(a.href) ? { target: '_blank', rel: 'noopener' } : { onclick: e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); open(a); } }) }, icon(a), h('span', { class: 't' }, a.title)))) : null));
     tick();
   }

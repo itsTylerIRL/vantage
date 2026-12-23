@@ -53,7 +53,7 @@ VIEWS.settings = (root, w) => {
   drawInfo();
 
   /* ---- what visitors get: kept by the agent, not the layout ---- */
-  const loadRoot = async () => { try { RT = await api('/root'); } catch { RT = false; } if (!gone && !typing()) draw(); };
+  const loadRoot = async () => { try { const [r, f] = await Promise.all([api('/root'), api('/front')]); RT = { ...r, made: !!f }; } catch { RT = false; } if (!gone && !typing()) draw(); };
   const setRoot = async (on, guest) => {
     try { await post('/root', { on, guest }); } catch { toast('Not saved: it must be a path on this ship, like /guestbook', 'bad'); }
     setTimeout(loadRoot, 1200);
@@ -68,7 +68,7 @@ VIEWS.settings = (root, w) => {
       RT.on && !RT.held ? note(`%${RT.owner || 'nothing'} has it now. Vantage takes it back within 5 minutes.`) : null,
       row('Everyone else sees', h('select', { class: 'inp', onchange: e => pick(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: !custom && RT.guest === v }, l)), h('option', { value: '*', selected: custom }, 'Another page…')), 'visitors guest public login hawk'),
       custom ? row('Page', h('input', { class: 'inp spath', placeholder: '/guestbook', value: opts.some(o => o[0] === RT.guest) ? '' : RT.guest, onchange: e => { other = false; setRoot(RT.on, e.target.value.trim()); } })) : null,
-      row('Visitor page', btn('edit', 'Edit', () => openSys('visitors')), 'profile sigil public apps')];
+      row('Visitor page', [btn('edit', 'Edit', () => openSys('visitors')), RT.made ? h('a', { class: 'btn', href: '/apps/vantage/front', target: '_blank' }, icon('pop'), 'View') : null], 'profile sigil public apps links social view edit')];
   };
 
   /* ---- weather ---- */

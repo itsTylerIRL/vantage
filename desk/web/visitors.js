@@ -61,6 +61,24 @@ async function mendFront() {
   await dressLink(F); if (F.card && ![...WM.wins.values()].some(w => w.kind === 'visitors')) await post('/front', F).catch(() => { });
 }
 if (!FRAMED && !/[?&]nosave/.test(location.search)) setTimeout(mendFront, 9000);
+/* links on the card: a full web address, or null. people leave off the https:// */
+function webUrl(s) { s = String(s || '').trim(); if (!s || /\s/.test(s)) return null; try { const u = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : 'https://' + s); return /^https?:$/.test(u.protocol) && /[^.]\.[^.]/.test(u.hostname) && !u.username && !u.password ? u.href : null; } catch { return null; } }
+/* where people are found by a handle; anything else is a website */
+const LINKS = {
+  x: { name: 'X', pre: '@', ok: /^\w{1,15}$/, hosts: ['x.com', 'twitter.com'], url: n => 'https://x.com/' + n },
+  github: { name: 'GitHub', pre: '@', ok: /^[a-z\d][a-z\d-]{0,38}$/i, hosts: ['github.com'], url: n => 'https://github.com/' + n },
+  remilia: { name: 'RemiliaNET', pre: '~', ok: /^[\w.-]{1,40}$/, hosts: ['remilia.net'], url: n => 'https://www.remilia.net/~' + n },
+  web: { name: 'Website', pre: '' },
+};
+/* what was typed or pasted (a handle, @handle or a whole address) as {kind, handle}, or null */
+function readLink(kind, s) {
+  s = String(s || '').trim(); if (!s) return null;
+  const u = /[./]/.test(s) || kind === 'web' ? webUrl(s) : null, host = u && new URL(u).hostname.replace(/^(www|m|mobile)\./, '');
+  for (const [k, L] of Object.entries(LINKS)) if (L.hosts && L.hosts.includes(host)) { const n = new URL(u).pathname.split('/').filter(Boolean); if (n.length === 1 && L.ok.test(n[0].replace(/^[@~]/, ''))) return { kind: k, handle: n[0].replace(/^[@~]/, '') }; }
+  if (kind === 'web') return u ? { kind, handle: s } : null;
+  const n = s.replace(/^[@~]+/, ''); return LINKS[kind].ok.test(n) ? { kind, handle: n } : null;
+}
+const linkUrl = l => l.kind === 'web' ? webUrl(l.handle) : LINKS[l.kind].url(l.handle);
 /* start from the profile other ships already see */
 async function aboutMe() {
   const out = { name: '', about: '', status: '' };
@@ -107,6 +125,19 @@ VIEWS.visitors = root => {
   const appRow = (a, i) => h('div', { class: 'vap' }, h('span', { class: 'ai', style: { backgroundColor: a.color || '#26323e', backgroundImage: a.icon ? `url("${a.icon}")` : null } }, a.icon ? '' : (a.title || '?')[0].toUpperCase()),
     h('input', { class: 'inp grow', value: a.title, 'aria-label': 'Name', oninput: e => { a.title = e.target.value || '?'; save(); } }), h('span', { class: 'mono faint ell', title: a.href }, a.href.replace(/^https?:\/\//, '')),
     h('button', { class: 'wb', title: 'Move up', disabled: !i, onclick: () => { F.apps.splice(i - 1, 0, F.apps.splice(i, 1)[0]); save(true); } }, '↑'), h('button', { class: 'wb', title: 'Remove', onclick: () => { F.apps.splice(i, 1); save(true); } }, icon('x')));
+  /* up to four links, typed freely: only whole ones are saved */
+  let ln = null;
+  const lnSave = () => { F.links = ln.map(x => readLink(x.kind, x.text)).filter(Boolean).map(l => ({ ...l, url: linkUrl(l) })); save(); };
+  const linkRows = () => {
+    ln = ln || (Array.isArray(F.links) ? F.links : []).slice(0, 4).map(x => LINKS[x.kind] ? { kind: x.kind, text: x.handle } : { kind: 'web', text: x.url });
+    return [ln.map((x, i) => {
+      const L = LINKS[x.kind], put = h('input', { class: 'inp', placeholder: L.pre ? 'you' : 'yoursite.com', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': L.name, value: x.text, oninput: e => { x.text = e.target.value; put.classList.remove('bad'); lnSave(); },
+        onchange: () => { const l = readLink(x.kind, x.text); put.classList.toggle('bad', !!x.text.trim() && !l); if (l && (l.kind !== x.kind || l.handle !== x.text)) { x.kind = l.kind; x.text = l.handle; lnSave(); draw(); } } });
+      return h('div', { class: 'row vlk' }, h('select', { class: 'inp', 'aria-label': 'Where', onchange: e => { x.kind = e.target.value; lnSave(); draw(); const s = $$('.vlk .inp:not(select)', side)[i]; if (s) s.focus(); } }, Object.entries(LINKS).map(([k, v]) => h('option', { value: k, selected: k === x.kind }, v.name))),
+        h('label', { class: 'vlh grow' }, L.pre ? h('span', null, L.pre) : null, put),
+        h('button', { class: 'wb', title: 'Move up', disabled: !i, onclick: () => { ln.splice(i - 1, 0, ln.splice(i, 1)[0]); lnSave(); draw(); } }, '↑'), h('button', { class: 'wb', title: 'Remove', onclick: () => { ln.splice(i, 1); lnSave(); draw(); } }, icon('x')));
+    }), ln.length < 4 ? h('div', { class: 'row' }, h('button', { class: 'btn vladd', onclick: () => { ln.push({ kind: Object.keys(LINKS).find(k => !ln.some(x => x.kind === k)) || 'web', text: '' }); draw(); const all = $$('.vlk .inp:not(select)', side); all[all.length - 1].focus(); } }, icon('plus'), 'Link')) : null];
+  };
   const addLink = () => {
     const t = h('input', { class: 'inp', placeholder: 'Name', style: { width: '96px' } }), u = h('input', { class: 'inp grow', placeholder: '/page or https://…', spellcheck: 'false', onkeydown: e => { if (e.key === 'Enter') go(); } });
     const go = () => { const x = u.value.trim(), ok = isLocal(x) || /^https?:\/\/[^/]+\.[^/]+/.test(x); if (!ok) return toast('Start with / for a page on this ship, or https://', 'bad'); F.apps.push({ title: t.value.trim() || x.replace(/^https?:\/\/(www\.)?|\/+$|^\/+/g, '') || x, href: x, color: '#26323e' }); save(true); };
@@ -125,7 +156,9 @@ VIEWS.visitors = root => {
       h('div', { class: 'lbl' }, 'Page'),
       h('input', { class: 'inp', placeholder: our(), value: F.name || '', 'aria-label': 'Name', oninput: e => { F.name = e.target.value; save(); } }),
       h('input', { class: 'inp', placeholder: 'Status', value: F.status || '', oninput: e => { F.status = e.target.value; save(); } }),
-      h('textarea', { class: 'inp', rows: 3, placeholder: 'A line about you', oninput: e => { F.about = e.target.value; save(); } }, F.about || ''),
+      h('textarea', { class: 'inp', rows: 3, placeholder: 'About you', oninput: e => { F.about = e.target.value; save(); } }, F.about || ''),
+      h('div', { class: 'lbl' }, 'Links'), linkRows(),
+      h('div', { class: 'lbl' }, 'Look'),
       h('div', { class: 'seg' }, [['isoline', 'Contours'], ['image', 'Picture'], ['none', 'Plain']].map(([k, l]) => h('button', { class: (F.wall || 'isoline') === k ? 'on' : '', onclick: () => { if (k === 'image' && !F.poster) return shot(); F.wall = k; save(true); } }, l))),
       F.wall === 'image' ? h('div', { class: 'row', style: { flexWrap: 'wrap' } }, wallNow() === 'image' ? h('button', { class: 'btn', onclick: shot }, icon('image'), 'Use my wallpaper') : null, h('button', { class: 'btn', onclick: choose }, icon('up'), 'Choose'),
         h('input', { type: 'range', title: 'Darken', min: 0, max: 90, value: F.dim == null ? 45 : F.dim, style: { flex: 1, minWidth: '80px' }, oninput: e => { F.dim = +e.target.value; save(); } })) : null,
