@@ -64,10 +64,11 @@
   function draw(d) {
     D = d && typeof d === 'object' ? d : {}; D.apps = (Array.isArray(D.apps) ? D.apps : []).filter(a => a && (here(a.href) || away(a.href))); const light = !!D.light, st = document.documentElement;
     let c = rgb(D.accent); if (light) for (let i = 0; i < 60 && .84 / (lum(c) + .05) < 4.9; i++) c = c.map(x => x * .94);
+    let two = /^#[\da-f]{6}$/i.test(D.accent2) && D.accent2 !== '#bd93f9' ? rgb(D.accent2) : null; if (two && light) for (let i = 0; i < 60 && .84 / (lum(two) + .05) < 4.9; i++) two = two.map(x => x * .94);
     c = c.map(Math.round); st.classList.toggle('light', light); st.style.setProperty('--acc-rgb', c.join(', ')); $('meta[name=theme-color]').content = light ? '#e9eef1' : '#000000';
     const k = Math.max(0, Math.min(90, D.dim == null ? 45 : +D.dim || 0)) / 100, v = light ? '233,238,241' : '0,0,0';
     $('#wall').style.backgroundImage = D.wall === 'image' && D.poster ? `linear-gradient(rgba(${v},${k}), rgba(${v},${k})), url("/apps/vantage/front.jpg?v=${+D.poster || 0}")` : '';
-    WALL.color(c, light); WALL.run(!D.wall || D.wall === 'isoline', D.motion !== false);
+    WALL.color(c, light, two); WALL.run(!D.wall || D.wall === 'isoline', D.motion !== false);
     const face = pic(D.sigil) ? D.sigil : null, name = D.name || SHORT, str = x => typeof x === 'string' && x.trim() ? x : null; document.title = name;
     $('#who').replaceChildren(...[face && h('img', { src: face, alt: '' }), h('span', {}, SHORT)].filter(Boolean)); $('#who').title = SHIP; $('#who').onclick = home;
     const id = h('button', { class: 'ship', title: 'Copy', onclick: () => navigator.clipboard && navigator.clipboard.writeText(SHIP).then(() => { id.classList.add('ok'); setTimeout(() => id.classList.remove('ok'), 900); }, () => { }) }, SHIP);

@@ -45,6 +45,22 @@ async function bakeSigil(accent, me = our()) {
     return 'data:image/svg+xml,' + encodeURIComponent(svg);
   } catch { return null; }
 }
+/* link previews (discord and so on) want a png and the ship's full address */
+async function bakeCard(sigil) {
+  try {
+    const i = new Image(); await new Promise((ok, no) => { i.onload = ok; i.onerror = no; i.src = sigil; });
+    const cv = h('canvas', { width: 512, height: 512 }); cv.getContext('2d').drawImage(i, 0, 0, 512, 512); return cv.toDataURL('image/png');
+  } catch { return null; }
+}
+const publicAt = () => location.protocol === 'https:' && /\.[a-z]{2,}$/i.test(location.hostname) && !/\.(local|lan|home|internal|localhost|ts\.net)$/i.test(location.hostname) ? location.origin : null;
+async function dressLink(F) { F.card = F.sigil ? await bakeCard(F.sigil) : null; const at = publicAt(); if (at) F.at = at; }
+/* pages saved before previews had pictures get theirs without a visit to the editor */
+async function mendFront() {
+  if ([...WM.wins.values()].some(w => w.kind === 'visitors')) return;
+  const F = await api('/front').catch(() => null); if (!F || typeof F !== 'object' || !F.sigil || F.card) return;
+  await dressLink(F); if (F.card && ![...WM.wins.values()].some(w => w.kind === 'visitors')) await post('/front', F).catch(() => { });
+}
+if (!FRAMED && !/[?&]nosave/.test(location.search)) setTimeout(mendFront, 9000);
 /* start from the profile other ships already see */
 async function aboutMe() {
   const out = { name: '', about: '', status: '' };
@@ -57,7 +73,8 @@ VIEWS.visitors = root => {
   const p = S.L.prefs, side = h('div', { class: 'vsd' }), fr = h('iframe', { src: FRONT, title: 'Preview' });
   root.append(h('div', { class: 'pane vis' }, side, h('div', { class: 'vpv' }, fr)));
   let F = null, RT = null, found = null, state = '', gone = false;
-  const show = () => { try { if (F) fr.contentWindow.postMessage({ front: F }, location.origin); } catch { } };
+  const link = h('div', { class: 'vln' }), embed = () => clear(link, h('div', null, h('small', null, our()), h('b', null, F.name || our()), F.status ? h('span', null, F.status) : null, F.about ? h('span', null, F.about) : null), F.sigil ? h('img', { src: F.sigil, alt: '' }) : null);
+  const show = () => { if (F) { link.style.borderLeftColor = F.accent; embed(); } try { if (F) fr.contentWindow.postMessage({ front: F }, location.origin); } catch { } };
   fr.addEventListener('load', show);
   const note = h('span', { class: 'faint' }), say = x => { state = x; note.textContent = x; };
   const send = async () => { try { await post('/front', F); say('Saved'); return true; } catch { say(''); toast('Not saved', 'bad'); return false; } };
@@ -84,13 +101,13 @@ VIEWS.visitors = root => {
     F.poster = Date.now(); F.wall = 'image'; F.dim = p.wallDim === undefined ? 45 : p.wallDim; save(true);
   };
   const choose = () => h('input', { type: 'file', accept: 'image/*', onchange: e => e.target.files[0] && poster(e.target.files[0]).catch(() => toast('Could not use that picture', 'bad')) }).click();
-  const tint = async () => { const had = !!F.sigil || F.sigil === undefined, at = F.accent, u = await bakeSigil(at); if (at !== F.accent) return; F.sig = u; F.sigil = had ? u : null; };
-  const colours = async () => { F.accent = SHUF.accent(); F.light = !!p.light; await tint(); save(true); };
+  const tint = async () => { const had = !!F.sigil || F.sigil === undefined, at = F.accent, u = await bakeSigil(at); if (at !== F.accent) return; F.sig = u; F.sigil = had ? u : null; await dressLink(F); };
+  const colours = async () => { F.accent = SHUF.accent(); F.accent2 = p.accent2; F.light = !!p.light; await tint(); save(true); };
 
   const appRow = (a, i) => h('div', { class: 'vap' }, h('span', { class: 'ai', style: { backgroundColor: a.color || '#26323e', backgroundImage: a.icon ? `url("${a.icon}")` : null } }, a.icon ? '' : (a.title || '?')[0].toUpperCase()),
     h('input', { class: 'inp grow', value: a.title, 'aria-label': 'Name', oninput: e => { a.title = e.target.value || '?'; save(); } }), h('span', { class: 'mono faint ell', title: a.href }, a.href.replace(/^https?:\/\//, '')),
     h('button', { class: 'wb', title: 'Move up', disabled: !i, onclick: () => { F.apps.splice(i - 1, 0, F.apps.splice(i, 1)[0]); save(true); } }, '↑'), h('button', { class: 'wb', title: 'Remove', onclick: () => { F.apps.splice(i, 1); save(true); } }, icon('x')));
-  const link = () => {
+  const addLink = () => {
     const t = h('input', { class: 'inp', placeholder: 'Name', style: { width: '96px' } }), u = h('input', { class: 'inp grow', placeholder: '/page or https://…', spellcheck: 'false', onkeydown: e => { if (e.key === 'Enter') go(); } });
     const go = () => { const x = u.value.trim(), ok = isLocal(x) || /^https?:\/\/[^/]+\.[^/]+/.test(x); if (!ok) return toast('Start with / for a page on this ship, or https://', 'bad'); F.apps.push({ title: t.value.trim() || x.replace(/^https?:\/\/(www\.)?|\/+$|^\/+/g, '') || x, href: x, color: '#26323e' }); save(true); };
     return h('div', { class: 'row' }, t, u, h('button', { class: 'btn ib', title: 'Add', onclick: go }, icon('plus')));
@@ -104,7 +121,7 @@ VIEWS.visitors = root => {
       h('div', { class: 'lbl' }, 'Apps'),
       F.apps.map(appRow),
       !found ? h('div', { class: 'faint' }, h('span', { class: 'spin' }), ' Looking for public pages') : more.length ? h('div', { class: 'vmore' }, more.map(([d, u]) => h('button', { class: 'btn', title: u, onclick: () => d ? addApp(d, u) : (F.apps.push({ title: 'Hawk', href: u, color: '#26323e' }), save(true)) }, icon('plus'), d ? appInfo(d).title : 'Hawk'))) : null,
-      link(),
+      addLink(),
       h('div', { class: 'lbl' }, 'Page'),
       h('input', { class: 'inp', placeholder: our(), value: F.name || '', 'aria-label': 'Name', oninput: e => { F.name = e.target.value; save(); } }),
       h('input', { class: 'inp', placeholder: 'Status', value: F.status || '', oninput: e => { F.status = e.target.value; save(); } }),
@@ -113,15 +130,16 @@ VIEWS.visitors = root => {
       F.wall === 'image' ? h('div', { class: 'row', style: { flexWrap: 'wrap' } }, wallNow() === 'image' ? h('button', { class: 'btn', onclick: shot }, icon('image'), 'Use my wallpaper') : null, h('button', { class: 'btn', onclick: choose }, icon('up'), 'Choose'),
         h('input', { type: 'range', title: 'Darken', min: 0, max: 90, value: F.dim == null ? 45 : F.dim, style: { flex: 1, minWidth: '80px' }, oninput: e => { F.dim = +e.target.value; save(); } })) : null,
       h('div', { class: 'row' }, h('input', { type: 'color', value: F.accent, title: 'Colour', oninput: e => { F.accent = e.target.value; save(); tint().then(() => save()); } }), h('button', { class: 'btn', onclick: colours }, 'Use my colours')),
-      h('div', { class: 'acss' }, sw('Light mode', F.light, () => { F.light = !F.light; save(true); }), sw('Clock', F.clock !== false, () => { F.clock = F.clock === false; save(true); }), F.sig ? sw('Sigil', !!F.sigil, () => { F.sigil = F.sigil ? null : F.sig; save(true); }) : null));
+      h('div', { class: 'acss' }, sw('Light mode', F.light, () => { F.light = !F.light; save(true); }), sw('Clock', F.clock !== false, () => { F.clock = F.clock === false; save(true); }), F.sig ? sw('Sigil', !!F.sigil, () => { F.sigil = F.sigil ? null : F.sig; dressLink(F).then(() => save(true)); }) : null),
+      h('div', { class: 'lbl' }, 'When shared'), link);
     note.textContent = state; side.scrollTop = at;
   };
   (async () => {
     try { [F, RT] = await Promise.all([api('/front'), api('/root')]); } catch { return clear(side, h('div', { class: 'empty' }, 'Could not read')); }
     const fresh = !F || typeof F !== 'object', want = VIS_ON || isOn(); VIS_ON = false;
-    F = fresh ? { v: 1, accent: SHUF.accent(), light: !!p.light, wall: 'isoline', clock: true, apps: [], ...await aboutMe() } : { apps: [], ...F };
+    F = fresh ? { v: 1, accent: SHUF.accent(), accent2: p.accent2, light: !!p.light, wall: 'isoline', clock: true, apps: [], ...await aboutMe() } : { apps: [], ...F };
     const vt = S.vitals || {}; F.rank = RANKS[vt.class] || ''; F.sponsor = vt.sponsor && vt.sponsor !== our() ? vt.sponsor : '';
-    await tint(); draw(); show();
+    const bare = !F.card || !F.at && publicAt(); await tint(); draw(); show(); if (!fresh && bare) later();
     const ds = S.desks.filter(d => d.zest === 'live' && d.docket && d.desk !== 'vantage'), out = []; let i = 0;
     await Promise.all([...Array(4)].map(async () => { while (i < ds.length && !gone) { const d = ds[i++].desk, u = await publicPage(d); if (u) out.push([d, u]); } }));
     out.sort((a, b) => a[1].localeCompare(b[1]));

@@ -34,13 +34,15 @@ const LOADER = (() => {
      a pale page (4.5:1 against it) and keep its hue */
   const lum = c => c.map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], 0);
   const ink = rgb => { const lo = Math.min(...rgb), hi = Math.max(...rgb, 1), cut = lo * Math.min(1, (hi - lo) / hi * 2); let c = rgb.map(x => (x - cut) * hi / (hi - cut || 1)), i = 0; while (i++ < 60 && .84 / (lum(c) + .05) < 4.9) c = c.map(x => x * .95); return c.map(Math.round); };
-  let raw = [139, 233, 253], acc = raw, motion = true, light = false;
+  let raw = [139, 233, 253], acc = raw, motion = true, light = false, two = '#bd93f9', picks = null, first = 'globe';
+  const hex = c => { const m = /^#(..)(..)(..)$/.exec(c); return m ? m.slice(1).map(x => parseInt(x, 16)) : [189, 147, 249]; };
   const root = document.documentElement;
-  const tint = (rgb, m, l) => { raw = rgb; motion = m; light = !!l; acc = light ? ink(raw) : raw; VIO = light ? [107, 65, 196] : [189, 147, 249]; root.classList.toggle('light', light); };
+  const tint = (rgb, m, l, p) => { if (p) { two = p.accent2 || two; picks = p.loaders; first = p.bootScene; } raw = rgb; motion = m; light = !!l; acc = light ? ink(raw) : raw; VIO = second(); root.classList.toggle('light', light); };
+  const second = () => light ? two === '#bd93f9' ? [107, 65, 196] : ink(hex(two)) : hex(two);
   let VIO = [189, 147, 249];
   try { // your accent and mode, before the ship has answered
     const p = JSON.parse(localStorage.getItem('vantage-layout')).prefs, w = p.wall === 'shuffle' && p.wallTint !== false && JSON.parse(localStorage.getItem('vantage-wall') || '{}').tint, m = /^#(..)(..)(..)$/.exec(w || p.accent);
-    tint(m ? m.slice(1).map(x => parseInt(x, 16)) : raw, p.motion !== false, p.light);
+    tint(m ? m.slice(1).map(x => parseInt(x, 16)) : raw, p.motion !== false || p.wallMove === undefined, p.light, p); // before wallMove, motion off could have meant just the wallpaper
   } catch { }
   const mix = (k, a) => { k = Math.max(0, Math.min(1, k)); return `rgba(${acc.map((x, i) => Math.round(x + (VIO[i] - x) * k))},${Math.max(0, Math.min(1, a)).toFixed(3)})`; };
   const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
@@ -113,12 +115,14 @@ const LOADER = (() => {
     },
   };
   const names = Object.keys(SCENES);
+  // just enough to say it's busy; not in the shuffle unless it's picked
+  SCENES.dots = (c, w, h, t) => { for (let i = 0; i < 3; i++) { const k = .5 + .5 * Math.sin(t * 4 - i * .9); c.fillStyle = mix(i / 2, .25 + .75 * k); c.beginPath(); c.arc(w / 2 + (i - 1) * 16, h / 2, 2.5 + 1.5 * k, 0, TAU); c.fill(); } };
   let turn = Math.floor(Math.random() * names.length), born = -1e9;
-  const next = () => { const n = performance.now(); if (n - born > 2500) turn = (turn + 1) % names.length; born = n; return names[turn]; }; // a pane redrawn while it loads keeps its scene
+  const next = () => { const n = performance.now(); if (n - born > 2500) turn++; born = n; const own = (Array.isArray(picks) ? picks : []).filter(x => SCENES[x]), set = own.length ? own : names; return set[turn % set.length]; }; // a pane redrawn while it loads keeps its scene
 
   /* draw into el until it leaves the page */
   function run(el, o = {}) {
-    const cv = document.createElement('canvas'), c = cv.getContext('2d'), scene = SCENES[o.scene || next()], t0 = performance.now(), base = o.boot ? 0 : 3 + hash(turn) * 5;
+    const cv = document.createElement('canvas'), c = cv.getContext('2d'), scene = SCENES[o.boot && first !== 'globe' ? (SCENES[first] ? first : next()) : o.scene || next()], t0 = performance.now(), base = o.boot ? 0 : 3 + hash(turn) * 5;
     el.append(cv); if (!c) return;
     let last = 0, seen = false;
     const frame = now => {
@@ -138,7 +142,7 @@ const LOADER = (() => {
     };
     requestAnimationFrame(frame);
   }
-  return { run, mix, ease, tint, ink };
+  return { run, mix, ease, tint, ink, second };
 })();
 
 const BOOT = (() => {

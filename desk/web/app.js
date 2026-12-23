@@ -179,7 +179,7 @@ function defLayout() {
     clocks: [{ tz: 'UTC', label: 'UTC' }, { tz: 'America/New_York', label: 'New York' }, { tz: 'Europe/London', label: 'London' }, { tz: 'Asia/Tokyo', label: 'Tokyo' }],
     notes: {}, weather: null,
     prefs: {
-      theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, seconds: false, h24: true, widgets: true, units: 'f', light: false,
+      theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true, wallMove: true, accent2: '#bd93f9', corners: 'soft', solid: 82, blur: true, brackets: true, mark: true, loaders: ['globe', 'ridges', 'radar', 'well'], bootScene: 'globe', seconds: false, h24: true, widgets: true, units: 'f', light: false,
       net: false,          // outside requests (weather, markets): off until asked for
       dnd: false, muted: [], sysnote: false,
       hidden: [], autostart: [],
@@ -1188,7 +1188,7 @@ function ccPanel(btn) {
     tile('grid', 'Widgets', 'widgets'),
     tile('refresh', 'Seconds', 'seconds'),
     tile('pulse', '24-hour', 'h24'),
-    tile('layers', 'Motion', 'motion'),
+    tile('layers', 'Animations', 'motion'),
     tile('sun', 'Light mode', 'light'),
     h('div', { class: 'cct wide' }, h('span', { class: 'lbl', style: { width: '62px' } }, 'Accent'),
       ACCENTS.map(c => h('span', { class: 'sw' + (SHUF.accent() === c ? ' on' : ''), style: { background: c }, onclick: () => { setAccent(c); applyPrefs(); saveLayout(); ccPanel(btn); } })),
@@ -1253,12 +1253,25 @@ function applyTheme(accent, light, quiet) {
   st.setProperty('--dim', `hsl(${hu} ${Math.max(12, ss)}% ${light ? 38 : 48}%)`);
   st.setProperty('--faint', `hsl(${hu} ${Math.max(12, ss)}% ${light ? 47 : 30}%)`);
   const m = $('meta[name=theme-color]'); if (m) m.content = light ? '#e9eef1' : '#000000';
-  WALL.color(rgb, light);
+  const two = LOADER.second(); st.setProperty('--violet', `rgb(${two.join(',')})`);
+  WALL.color(rgb, light, two);
+  applyLook(light);
   if (!quiet) tellWidgets({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
+}
+/* corners, glass and the desktop's trimmings */
+const CORNERS = { square: 0, soft: 1, round: 1.7 };
+function applyLook(light) {
+  const p = S.L.prefs, el = document.documentElement, st = el.style, s = clamp(+p.solid || 82, 30, 100) / 100;
+  const a = (x, min = 0) => Math.max(min, s <= .82 ? x * s / .82 : x + (1 - x) * (s - .82) / .18).toFixed(3);
+  st.setProperty('--rk', CORNERS[p.corners] === undefined ? 1 : CORNERS[p.corners]);
+  const put = (k, rgb, x, min) => st.setProperty(k, `rgba(${rgb}, ${a(x, min)})`);
+  if (light) { put('--panel', '250, 252, 253', .9); put('--glass', '250, 252, 253', .66); put('--glass2', '252, 253, 254', .93, .8); }
+  else { put('--panel', '3, 6, 8', .82); put('--glass', '0, 0, 0', .45); put('--glass2', '2, 5, 7', .78, .7); }
+  el.classList.toggle('noblur', p.blur === false); el.classList.toggle('nobrk', p.brackets === false); el.classList.toggle('nomark', p.mark === false);
 }
 function applyPrefs() {
   const p = S.L.prefs, b = document.body;
-  LOADER.tint(hexRgb(SHUF.accent()), p.motion !== false, p.light); // also puts .light on the page
+  LOADER.tint(hexRgb(SHUF.accent()), p.motion !== false, p.light, p); // also puts .light on the page
   applyTheme(SHUF.accent(), !!p.light);
   paintWall();
   $('#widgets').style.display = p.widgets ? '' : 'none';
@@ -1273,7 +1286,7 @@ function paintWall() {
   b.classList.add('wall-' + wall);
   const pic = wall === 'image' && (p.wall === 'shuffle' ? SHUF.url() : p.wallUrl || (p.wallAt ? API + '/wall?v=' + p.wallAt : '')), dim = clamp(p.wallDim === undefined ? 45 : +p.wallDim, 0, 90) / 100, veil = p.light ? '233,238,241' : '0,0,0';
   $('#wall').style.backgroundImage = pic ? `linear-gradient(rgba(${veil},${dim}), rgba(${veil},${dim})), url("${pic.replace(/["\\\n]/g, encodeURIComponent)}")` : '';
-  WALL.run(wall === 'isoline' && !FRAMED && !SAVER.on, p.motion !== false);
+  WALL.run(wall === 'isoline' && !FRAMED && !SAVER.on, p.motion !== false && p.wallMove !== false);
 }
 
 /* ================= sparkline ================= */
@@ -1636,7 +1649,7 @@ const SAVER = (() => {
   }
   function stop() {
     if (!el || going) return; going = true; const me = el, back = was;
-    me.classList.remove('on'); me.classList.add('out'); WALL.run(wallNow() === 'isoline' && !FRAMED, S.L.prefs.motion !== false);
+    me.classList.remove('on'); me.classList.add('out'); WALL.run(wallNow() === 'isoline' && !FRAMED, S.L.prefs.motion !== false && S.L.prefs.wallMove !== false);
     setTimeout(() => { me.remove(); if (el === me) el = null; if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); }, 450); // still there to catch the click
   }
   watch(document);
@@ -2840,6 +2853,7 @@ async function boot() {
   S.L.prefs = Object.assign(defLayout().prefs, S.L.prefs || {});
   savedAt = S.L.at || 0;
   if (!(S.L.prefs.theme >= 3)) Object.assign(S.L.prefs, { theme: 3, accent: DEF_ACCENT, wall: 'isoline', motion: true }); // move older desktops onto the tylerirl theme
+  if (L && L.prefs && L.prefs.wallMove === undefined) Object.assign(S.L.prefs, { wallMove: S.L.prefs.motion !== false, motion: true }); // one switch used to stop the wallpaper and everything else
   applyPrefs();
   await Promise.all([
     loadDesks().then(() => BOOT.say(S.desks.length + ' desks')),

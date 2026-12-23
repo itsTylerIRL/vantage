@@ -3,7 +3,7 @@
 /* ================= isoline wallpaper =================
    hairline contours of a slowly warping noise field, tinted by the accent */
 const WALL = (() => {
-  let cv, gl, prog, raf = 0, on = false, anim = true, col = [139, 233, 253], pale = false, t0 = performance.now(), last = 0, uRes, uTime, uA, uB, uBg;
+  let cv, gl, prog, raf = 0, on = false, anim = true, col = [139, 233, 253], two = null, pale = false, t0 = performance.now(), last = 0, uRes, uTime, uA, uB, uBg;
   const FS = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform float uTime; uniform vec3 uA; uniform vec3 uB; uniform vec3 uBg;
@@ -58,7 +58,7 @@ in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
     gl.viewport(0, 0, cv.width, cv.height);
     gl.uniform2f(uRes, cv.width, cv.height);
     gl.uniform1f(uTime, anim ? (now - t0) / 1000 : 40);
-    const a = col.map(x => x / 255), b = pale ? [.42, .255, .77] : [0.741, 0.576, 0.976], bg = pale ? [.914, .933, .945] : [0, 0, 0]; // accent → dracula violet, like the site
+    const a = col.map(x => x / 255), b = two ? two.map(x => x / 255) : pale ? [.42, .255, .77] : [0.741, 0.576, 0.976], bg = pale ? [.914, .933, .945] : [0, 0, 0]; // accent → dracula violet, like the site
     gl.uniform3f(uA, ...a); gl.uniform3f(uB, ...b); gl.uniform3f(uBg, ...bg);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -80,6 +80,6 @@ in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }`;
       if (!cv.parentNode) wall.prepend(cv);
       last = 0; kick();
     },
-    color(rgb, light) { col = rgb; pale = !!light; if (on) { last = 0; kick(); } },
+    color(rgb, light, second) { col = rgb; two = second || null; pale = !!light; if (on) { last = 0; kick(); } },
   };
 })();

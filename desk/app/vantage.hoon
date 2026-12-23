@@ -492,7 +492,8 @@
     ?.  |(visible authenticated.req)
       [(give (login-redirect:gen:server request.req)) state]
     ?+    ext.rl  [(give not-found:gen:server) state]
-        ~          [(give front-page) state]
+        ~          [(give (front-page req)) state]
+        [~ %png]   [(give front-card) state]
         [~ %json]  [(give (respond 'application/json' (as-octs:mimes:html (fall front '{}')))) state]
         [~ %jpg]
       :_  state
@@ -528,24 +529,99 @@
   %-  give
   ?.  |(=(~ site.rl) =(~[''] site.rl))  not-found:gen:server
   ?:  authenticated.req  (redirect:gen:server '/apps/vantage/')
-  ?:  visible  front-page
+  ?:  visible  (front-page req)
   ?:  |(=('' guest) =('/apps/vantage/front' guest))  (redirect:gen:server '/~/login?redirect=/apps/vantage/')
   (redirect:gen:server guest)
 ::  +visible: are visitors sent to our own page, and is there anything on it?
 ::
 ++  visible  &(root =('/apps/vantage/front' guest) ?=(^ front))
-::  +front-page: the visitors' page, with the ship's name in for link previews
+::  +front-text: a line of text the owner saved for visitors, or ''
+::
+++  front-text
+  |=  k=@t
+  ^-  @t
+  =/  j=(unit json)  ?~(front ~ (de:json:html u.front))
+  ?.  ?=([~ %o *] j)  ''
+  =/  v  (~(get by p.u.j) k)
+  ?.(?=([~ %s *] v) '' p.u.v)
+::  +front-card: the sigil as a png, for link previews (they don't draw svg)
+::
+++  front-card
+  ^-  simple-payload:http
+  =/  c  (front-text 'card')
+  =/  pre  'data:image/png;base64,'
+  ?.  =(pre (end [3 22] c))  not-found:gen:server
+  =/  o  (de:base64:mimes:html (rsh [3 22] c))
+  ?~  o  not-found:gen:server
+  [[200 ~[['content-type' 'image/png'] ['cache-control' 'public, max-age=31536000'] ['x-content-type-options' 'nosniff']]] `u.o]
+::  +front-page: the visitors' page. sites that preview links read only this
+::  html, so the name, status, bio and sigil go in its head
 ::
 ++  front-page
+  |=  req=inbound-request:eyre
   ^-  simple-payload:http
   =/  src=tape  (trip .^(@t %cx (bp q.byk.bowl /web/front/html)))
   =/  us=tape   (scow %p our.bowl)
-  %+  respond  'text/html'
+  =/  esc
+    |=  t=@t
+    ^-  tape
+    %-  zing
+    %+  turn  (trip t)
+    |=  c=@tD
+    ^-  tape
+    ?:  =('&' c)  "&amp;"
+    ?:  =('<' c)  "&lt;"
+    ?:  =('>' c)  "&gt;"
+    ?:  =('"' c)  "&quot;"
+    ~[c]
+  =/  fill
+    |=  t=tape
+    ^-  tape
+    =/  i  (find "~SHIP" t)
+    ?~  i  t
+    :(weld (scag u.i t) us $(t (slag (add 5 u.i) t)))
+  =/  tag  |=([k=tape v=tape] ^-(tape "<meta {k} content=\"{v}\">\0a"))
+  =/  name=tape    =/(n (esc (front-text 'name')) ?~(n us n))
+  =/  status=tape  (esc (front-text 'status'))
+  =/  about=tape   (esc (front-text 'about'))
+  =/  desc=tape
+    ?~  status  about
+    ?~  about   status
+    :(weld status "\0a" about)
+  =/  accent=tape  =/(a (esc (front-text 'accent')) ?~(a "#000000" a))
+  ::  previews want full addresses: the one the owner saved from, or else
+  ::  the one asked for
+  ::
+  =/  base=tape
+    =/  at  (esc (front-text 'at'))
+    ?^  at  at
+    =/  host  (get-header:http 'host' header-list.request.req)
+    ?~  host  ""
+    (weld ?:(secure.req "https://" "http://") (esc u.host))
+  =/  card  (front-text 'card')
+  =/  head=tape
+    ;:  weld
+      "<title>{name}</title>\0a"
+      (tag "name=\"theme-color\"" accent)
+      (tag "property=\"og:type\"" "website")
+      (tag "property=\"og:title\"" name)
+      (tag "property=\"og:site_name\"" us)
+      (tag "property=\"og:url\"" (weld base "/"))
+      (tag "name=\"twitter:card\"" "summary")
+      ?~  desc  ""
+      (weld (tag "name=\"description\"" desc) (tag "property=\"og:description\"" desc))
+      ?:  =('' card)  ""
+      %+  weld
+        (tag "property=\"og:image\"" "{base}/apps/vantage/front.png?v={(a-co:co (mug card))}")
+      %+  weld
+        (tag "property=\"og:image:width\"" "512")
+      (tag "property=\"og:image:height\"" "512")
+    ==
+  =/  i  (find "~META" src)
+  %+  respond  'text/html; charset=utf-8'
   %-  as-octt:mimes:html
-  |-  ^-  tape
-  =/  i  (find "~SHIP" src)
-  ?~  i  src
-  :(weld (scag u.i src) us $(src (slag (add 5 u.i) src)))
+  ?~  i  (fill src)
+  :(weld (fill (scag u.i src)) head (fill (slag (add 5 u.i) src)))
 ::  +has-root: is / bound to us right now?
 ::
 ++  has-root
