@@ -72,6 +72,7 @@ const P = {
   users: '<circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M15.5 5a3 3 0 0 1 0 6M17 14.2c2.4.6 4 2.8 4 5.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   moon: '<path d="M19 15A8 8 0 0 1 9 5a8 8 0 1 0 10 10z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   hand: '<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V5.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 13.5a1.5 1.5 0 0 1 2.6-1.4L8 14" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  unread: '<path d="M4 7h9M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18.5" cy="6.5" r="3" fill="currentColor"/>',
   msg: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.5 7.6C4.3 9.2 3 12 3 12s4 6 9 6a9 9 0 0 0 3.6-.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8"/>',

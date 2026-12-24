@@ -566,6 +566,12 @@ table.t tr.on td { background: rgba(var(--acc-rgb), .1); }
 .msg-side { flex: 0 0 250px; width: 250px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; background: var(--side); }
 .msh { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
 .msh .inp { flex: 1; min-width: 0; }
+.msh .munr { height: auto; align-self: stretch; }
+.msh .munr:hover { color: var(--text); }
+.msh .munr.on { color: var(--acc); background: var(--acc-d); }
+.mth { flex: none; }
+.mth .btn { border-color: var(--acc); color: var(--acc); white-space: nowrap; }
+.mreplies.n { font-weight: 600; background: var(--acc-d); }
 .msl { flex: 1; overflow-y: auto; padding-bottom: 8px; }
 .msec { display: flex; align-items: center; gap: 6px; padding: 10px 10px 4px; cursor: pointer; user-select: none; color: var(--dim); }
 .msec:hover { color: var(--text2); }
@@ -703,7 +709,7 @@ body:not(.touch) .m:hover .macts, .m.act .macts { display: flex; }
 .msg.narrow .mhead .back { display: grid; }
 .msg.narrow .sidebtn { display: none; }
 .msg.wide:not(.narrow) .msg-side { display: none; }
-.msg.narrow .mthread { position: absolute; inset: 0; background: var(--panel); z-index: 3; flex: none; }
+.msg.narrow .mthread { position: absolute; inset: 0; background: var(--solid); z-index: 3; flex: none; }
 .msg { position: relative; }
 
 /* ================= touch (any size) ================= */
@@ -1021,11 +1027,11 @@ body.mobile button.chip { height: 28px; padding: 0 10px; }
 .acsh .mav { border-radius: 50%; }
 .acsh b { font-weight: 500; font-size: 13px; }
 .accs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.acc { display: flex; align-items: center; gap: 13px; padding: 13px; border: 1px solid var(--line); border-radius: calc(14px * var(--rk)); background: var(--panel2); cursor: pointer; transition: border-color .15s, background .15s; }
-.acc:hover, .acc.sel { border-color: var(--line2); background: var(--panel3); }
-.acc > .grow { min-width: 0; }
-.acc b { display: block; font-size: 13px; font-weight: 500; }
-.acc .info { color: var(--text2); font-size: 11px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; }
+.accs .acc { display: flex; align-items: center; gap: 13px; padding: 13px; border: 1px solid var(--line); border-radius: calc(14px * var(--rk)); background: var(--panel2); cursor: pointer; transition: border-color .15s, background .15s; }
+.accs .acc:hover, .accs .acc.sel { border-color: var(--line2); background: var(--panel3); }
+.accs .acc > .grow { min-width: 0; }
+.accs .acc b { display: block; font-size: 13px; font-weight: 500; }
+.accs .acc .info { color: var(--text2); font-size: 11px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; }
 .acget { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; }
 .btn.acget { min-width: 56px; height: 27px; border-radius: calc(14px * var(--rk)); }
 .acd { display: none; width: 290px; flex: none; position: relative; overflow-y: auto; padding: 26px 20px 18px; border-left: 1px solid var(--line); background: var(--bg2); flex-direction: column; gap: 16px; }

@@ -16,6 +16,7 @@ const M = {
   vol: {},         // source -> alert settings, shared with the Tlon apps
   contacts: {},    // ~ship -> { nickname, avatar, bio, status }: everyone the ship has a profile for
   first: {},       // convo key -> where its unread messages start
+  threads: {},     // convo key -> { thread: { n, source } }: unread replies, which the ship counts apart from the messages
   cites: {},       // quoted posts, by nest and id
   convos: {},      // convo key -> { posts: Map(id -> post), older, loaded }
   open: new Set(), // keys open in a window: kept fresh, marked read
@@ -118,21 +119,32 @@ async function msgLoad() {
   })().finally(() => { M.loading = null; });
   return M.loading;
 }
+async function unreadThreads() { // null: this ship's Tlon can't say
+  const out = {}; let l; try { l = await scry('activity', '/v4/activity/unreads'); } catch { return null; }
+  for (const { source, activity: a } of l || []) {
+    const t = source.thread, d = source['dm-thread'], k = t ? t.channel : d && (d.whom.ship || d.whom.club);
+    const n = t ? a['notify-count'] : a.count; // a channel's count takes in only the replies you'd be told about, a DM's takes in all of them
+    if (k && n) (out[k] = out[k] || {})[t ? t.key.time : d.key.id] = { n, source };
+  }
+  return out;
+}
 async function msgActivity() {
   try {
     const a = await scry('activity', '/v4/activity');
-    const u = {}, at = {}, loud = {}, first = {};
+    const u = {}, at = {}, loud = {}, first = {}; let replies = false;
     for (const [src, s] of Object.entries(a || {})) {
       const n = s.count || 0;
       if (src.startsWith('ship/')) u[src.slice(5)] = n;
       else if (src.startsWith('club/')) u[src.slice(5)] = n;
       else if (src.startsWith('channel/')) u[src.slice(8)] = n;
       if (n && /^(ship|club|channel)\//.test(src)) first[src.replace(/^[a-z]+\//, '')] = s.unread === undefined ? { n } : s.unread ? { t: unDot(s.unread.time), n: s.unread.count } : null; // null: only threads are unread
+      if (/^(ship|club|channel)\//.test(src) && n > ((s.unread && s.unread.count) || 0)) replies = true;
       const k = src.replace(/^[a-z]+\//, ''), l = s['notify-count'] === undefined ? n : s['notify-count'];
       if (n && l && /^(ship|club|channel)\//.test(src)) { at[k] = s.recency || 0; loud[k] = l; }
     }
+    const threads = replies ? await unreadThreads() : {};
     const prev = M.loud, fresh = !M.seenActivity;
-    M.unread = u; M.loud = loud; M.first = first; M.seenActivity = true;
+    M.unread = u; M.loud = loud; M.first = first; M.threads = threads; M.seenActivity = true;
     const last = toldAt(), direct = k => kindOf(k) === 'dm' || kindOf(k) === 'club';
     let grew = fresh
       ? (last ? Object.keys(at).filter(k => direct(k) && at[k] > last) : []) // DMs that came while Vantage was closed
@@ -198,9 +210,9 @@ async function setLevel(k, l) {
   try { await CH.poke('activity', 'activity-action-1', { adjust: { source, volume: l ? volMap(l) : null } }); setTimeout(msgActivity, 600); }
   catch { if (was) M.vol[volKey(k)] = was; else delete M.vol[volKey(k)]; emit('msg'); toast('Not changed', 'bad'); }
 }
-function levelMenu(k, x, y) {
+function levelMenu(k, x, y, row) {
   const own = ownLevel(k), dm = !k.startsWith('group:') && !isChan(k), now = levelOf(k);
-  menu(x, y, [{ head: 'Alerts' }, ...(dm ? [['medium', 'On'], ['hush', 'Off']] : Object.entries(LEVELS)).map(([l, t]) => ({ label: t, icon: (dm ? (now === 'hush') === (l === 'hush') : own === l) ? 'check' : null, on: () => setLevel(k, dm && l === 'medium' ? null : l) })),
+  menu(x, y, [...(row && M.unread[k] ? [{ label: 'Mark all read', icon: 'check', on: () => markAllRead(k) }, '-'] : []), { head: 'Alerts' }, ...(dm ? [['medium', 'On'], ['hush', 'Off']] : Object.entries(LEVELS)).map(([l, t]) => ({ label: t, icon: (dm ? (now === 'hush') === (l === 'hush') : own === l) ? 'check' : null, on: () => setLevel(k, dm && l === 'medium' ? null : l) })),
     dm ? null : '-', dm ? null : { label: 'Same as ' + (k.startsWith('group:') ? 'other groups' : 'the group'), icon: own ? null : 'check', on: () => setLevel(k, null) }]);
 }
 async function msgForeigns() {
@@ -340,14 +352,32 @@ function sourceOf(k) {
   if (kd === 'club') return { dm: { club: k } };
   return { channel: { nest: k, group: groupOf(k) } };
 }
-const lastRead = {};
-async function markConvoRead(k) {
-  if (!M.unread[k] || Date.now() - (lastRead[k] || 0) < 3000) return;
-  lastRead[k] = Date.now();
-  M.unread[k] = 0; delete M.loud[k]; emit('msg'); renderTasks();
-  try { await CH.poke('activity', 'activity-action-2', { read: { source: sourceOf(k), action: { all: { time: null, deep: false } } } }); }
-  catch { try { await CH.poke('activity', 'activity-action-1', { read: { source: sourceOf(k), action: { all: { time: null, deep: false } } } }); } catch { } }
+async function pokeRead(source, deep = false) {
+  const read = { read: { source, action: { all: { time: null, deep } } } };
+  try { await CH.poke('activity', 'activity-action-2', read); }
+  catch { try { await CH.poke('activity', 'activity-action-1', read); } catch { } }
 }
+function setUnread(k, n) {
+  M.unread[k] = n; if (M.loud[k]) M.loud[k] = Math.min(M.loud[k], n); if (!M.loud[k]) delete M.loud[k];
+  emit('msg'); renderTasks();
+}
+/* unread replies stay counted until their thread is opened */
+const threadsLeft = k => Object.values((M.threads || {})[k] || {}).reduce((a, t) => a + t.n, 0);
+const threadId = (k, p) => isChan(k) ? p.key : p.id; // how %activity names a post's thread
+const lastRead = {};
+function markConvoRead(k) { // false: too soon after the last time, ask again
+  const left = threadsLeft(k);
+  if (!M.unread[k] || M.unread[k] <= left) return true;
+  if (Date.now() - (lastRead[k] || 0) < 3000) return false;
+  lastRead[k] = Date.now();
+  setUnread(k, left); pokeRead(sourceOf(k), !M.threads); // can't tell which threads: take them all as read, or they'd never clear
+  return true;
+}
+function markThreadRead(k, p) {
+  const ts = M.threads && M.threads[k], id = threadId(k, p), t = ts && ts[id]; if (!t) return;
+  delete ts[id]; setUnread(k, Math.max(0, (M.unread[k] || 0) - t.n)); pokeRead(t.source);
+}
+function markAllRead(k) { if (!M.unread[k]) return; if (M.threads) delete M.threads[k]; setUnread(k, 0); pokeRead(sourceOf(k), true); }
 
 /* ---------- live ---------- */
 const pending = new Set();
@@ -637,7 +667,7 @@ function openConvo(k) {
   return w;
 }
 VIEWS.messages = (root, w) => {
-  const st = { key: (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide') };
+  const st = { key: (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide'), unread: !!localStorage.getItem('vantage-msg-unread'), folded: new Set() };
   const side = h('div', { class: 'msg-side' });
   const main = h('div', { class: 'msg-main' });
   const pane = h('div', { class: 'msg', }, side, main);
@@ -646,20 +676,26 @@ VIEWS.messages = (root, w) => {
 
   /* sidebar */
   const filt = h('input', { class: 'inp', placeholder: 'Filter', spellcheck: 'false', oninput: () => { st.q = filt.value.trim().toLowerCase(); drawSide(); } });
-  const sideHead = h('div', { class: 'msh' }, filt,
+  const only = h('button', { class: 'wb munr', onclick: () => { st.unread = !st.unread; st.folded.clear(); localStorage.setItem('vantage-msg-unread', st.unread ? '1' : ''); onlyState(); drawSide(); sideList.scrollTop = 0; } }, icon('unread'));
+  const onlyState = () => { only.title = st.unread ? 'Show everything' : 'Show unread only'; only.classList.toggle('on', st.unread); only.setAttribute('aria-pressed', st.unread); };
+  onlyState();
+  const sideHead = h('div', { class: 'msh' }, filt, only,
     h('button', { class: 'wb', title: 'New message', onclick: e => newMenu(e.currentTarget) }, icon('plus')));
   const sideList = h('div', { class: 'msl' });
   add(side, sideHead, sideList);
   const preview = k => { const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() ? 'You: ' : '') + plain(p.content) : ''; };
   const row = (k, label) => {
     const u = M.unread[k] || 0, kd = kindOf(k);
-    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); levelMenu(k, e.clientX, e.clientY); } },
+    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); levelMenu(k, e.clientX, e.clientY, true); } },
       kd === 'dm' ? avatar(k, 'sm') : h('span', { class: 'kic' }, KICON[kd]),
       h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, label || convoTitle(k)), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
       levelOf(k) === 'hush' ? icon('belloff', 'mq') : null,
       u ? h('span', { class: 'mcount' + (M.loud[k] ? '' : ' q') }, u > 99 ? '99+' : u) : null);
   };
   const match = (k, extra = '') => !st.q || (convoTitle(k) + ' ' + k + ' ' + extra).toLowerCase().includes(st.q);
+  // unread only: what you have open stays until you move on. Typing a filter looks through everything
+  const shown = k => !st.unread || st.q || M.unread[k] || k === st.key;
+  const folds = () => st.unread ? st.folded : st.collapsed; // a group you keep folded still shows what you missed
   const rec = k => (M.heads[k] && M.heads[k].recency) || 0;
   let sideSig = null;
   function drawSide() {
@@ -681,20 +717,21 @@ VIEWS.messages = (root, w) => {
       }
     }
     // direct
-    const direct = [...M.dms, ...Object.keys(M.clubs)].filter(k => match(k)).sort((a, b) => rec(b) - rec(a));
-    out.push(secHead('dm', 'Direct', direct.reduce((a, k) => a + (M.unread[k] || 0), 0)));
-    if (!st.collapsed.has('dm')) direct.forEach(k => out.push(row(k)));
+    const direct = [...M.dms, ...Object.keys(M.clubs)].filter(k => match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
+    if (direct.length || !st.unread) out.push(secHead('dm', 'Direct', direct.reduce((a, k) => a + (M.unread[k] || 0), 0)));
+    if (!folds().has('dm')) direct.forEach(k => out.push(row(k)));
     // groups, most recent first
     const gs = Object.entries(M.groups).sort((a, b) => grec(b[1]) - grec(a[1]));
     for (const [f, g] of gs) {
       const order = (g['section-order'] || []).flatMap(s => (g.sections && g.sections[s] && g.sections[s].order) || []);
-      const chans = [...new Set([...order, ...Object.keys(g.channels || {})])].filter(n => g.channels[n] && (match(n, (g.meta && g.meta.title) || '')));
+      const chans = [...new Set([...order, ...Object.keys(g.channels || {})])].filter(n => g.channels[n] && shown(n) && (match(n, (g.meta && g.meta.title) || '')));
       if (!chans.length) continue;
       const un = chans.reduce((a, n) => a + (M.unread[n] || 0), 0);
       out.push(secHead(f, (g.meta && g.meta.title) || f, un, g));
-      if (!st.collapsed.has(f) || st.q) chans.forEach(n => out.push(row(n)));
+      if (!folds().has(f) || st.q) chans.forEach(n => out.push(row(n)));
     }
-    if (out.length <= 1 && !direct.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
+    if (st.unread && !st.q && !Object.keys(M.unread).some(k => M.unread[k] && isConvo(k))) out.push(h('div', { class: 'empty' }, 'All caught up'));
+    else if (out.length <= 1 && !direct.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
     // facts come in all the time: leave the list alone unless it really changed
     const sig = out.map(e => e.outerHTML).join('');
     if (sig === sideSig) return;
@@ -704,8 +741,8 @@ VIEWS.messages = (root, w) => {
   }
   const grec = g => Math.max(0, ...Object.keys(g.channels || {}).map(rec));
   function secHead(id, title, un, g) {
-    const col = st.collapsed.has(id);
-    return h('div', { class: 'msec', onclick: () => { col ? st.collapsed.delete(id) : st.collapsed.add(id); localStorage.setItem('vantage-msg-collapsed', JSON.stringify([...st.collapsed])); drawSide(); },
+    const set = folds(), col = set.has(id);
+    return h('div', { class: 'msec', onclick: () => { col ? set.delete(id) : set.add(id); if (set === st.collapsed) localStorage.setItem('vantage-msg-collapsed', JSON.stringify([...st.collapsed])); drawSide(); },
       oncontextmenu: g ? e => { e.preventDefault(); groupMenu(id, g, e.clientX, e.clientY); } : null },
       h('span', { class: 'car' }, col ? '▸' : '▾'),
       g && g.meta && /^https:/.test(g.meta.image || '') ? h('span', { class: 'gimg', style: { backgroundImage: `url("${g.meta.image.replace(/"/g, '%22')}")` } }) : null,
@@ -713,7 +750,7 @@ VIEWS.messages = (root, w) => {
   }
   function groupMenu(f, g, x, y) {
     menu(x, y, [{ head: (g.meta && g.meta.title) || f },
-      { label: 'Mark all read', icon: 'check', on: () => Object.keys(g.channels || {}).forEach(markConvoRead) },
+      { label: 'Mark all read', icon: 'check', on: () => Object.keys(g.channels || {}).forEach(markAllRead) },
       { label: 'Alerts…', icon: 'bell', on: () => levelMenu('group:' + f, x, y) },
       { label: 'Copy group ID', icon: 'copy', on: () => navigator.clipboard.writeText(f).then(() => toast('Copied', 'ok')) },
       S.byDesk.groups ? { label: 'Open in Tlon', icon: 'pop', on: () => openApp('groups', { url: `/apps/groups/groups/${f}` }) } : null,
@@ -752,6 +789,7 @@ VIEWS.messages = (root, w) => {
     if (st.key !== k) for (const x in comps) delete comps[x];
     st.key = k; st.thread = null; w.opts = { key: k }; frame = null; placed = false; st.full = false; st.seen = null;
     st.mark = M.unread[k] ? M.first[k] : null; st.read = false; // the line above what's new
+    const replies = threadsLeft(k) && M.unread[k] <= threadsLeft(k); // nothing new but replies: go to them
     M.open.add(k);
     watchKey();
     if (fresh && kindOf(k) === 'dm' && !M.dms.includes(k)) M.dms = [k, ...M.dms]; // shows until the first message makes it real
@@ -759,8 +797,25 @@ VIEWS.messages = (root, w) => {
     drawSide(); drawMain(); sideState();
     if (!M.convos[k] || !M.convos[k].loaded) await loadConvo(k); else loadConvo(k).then(() => { if (st.key === k) st.full = true; });
     if (st.key !== k) return;
-    markConvoRead(k); st.read = true;
-    jumpTo();
+    seen();
+    if (M.jump) jumpTo(); else if (replies) nextThread();
+  }
+  /* what's on screen counts as read */
+  let again = 0;
+  function seen() {
+    const c = M.convos[st.key];
+    if (!c || !c.loaded || document.hidden || WM.focus !== w || (st.narrow && !pane.classList.contains('in'))) return;
+    st.read = true;
+    if (!markConvoRead(st.key)) { clearTimeout(again); again = setTimeout(seen, 3100); }
+    const p = st.thread && c.posts.get(st.thread); if (p) markThreadRead(st.key, p);
+  }
+  function nextThread() {
+    const id = Object.keys((M.threads || {})[st.key] || {}).sort((a, b) => unDot(a.split('/').pop()) < unDot(b.split('/').pop()) ? -1 : 1)[0];
+    if (id) { M.jump = { k: st.key, id, thread: true }; jumpTo(); }
+  }
+  function drawThreads() {
+    const el = $('.mth', main), n = threadsLeft(st.key || ''); if (!el || el._n === n) return; el._n = n;
+    clear(el, n ? h('button', { class: 'btn', title: 'Open the thread', onclick: nextThread }, n + ' new ' + (n === 1 ? 'reply' : 'replies')) : null);
   }
   function drawMain() {
     const my = ++drawId;
@@ -774,6 +829,7 @@ VIEWS.messages = (root, w) => {
       kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
       h('div', { class: 'grow' }, h('div', { class: 'mtitle' }, convoTitle(k)),
         h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k)) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
+      h('span', { class: 'mth' }),
       h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
       kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
       h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')));
@@ -789,6 +845,7 @@ VIEWS.messages = (root, w) => {
       clear(main, head, h('div', { class: 'mcols' }, col, th && th.el));
       frame = talk ? { k, thread: st.thread, head, body, col, jump, tb: th && th.tb } : null;
     }
+    drawThreads();
     if (!c || !c.loaded) return add(body, busy());
     if (kd === 'diary') return notebook(body, k, c, my);
     if (kd === 'heap') return gallery(body, k, c, my);
@@ -849,9 +906,11 @@ VIEWS.messages = (root, w) => {
   /* go to a quoted post, loading further back if need be */
   async function jumpTo() {
     const j = M.jump; if (!j || j.k !== st.key) return;
-    for (let i = 0; i < 8 && M.jump === j; i++) {
+    for (let i = 0; i < (j.thread ? 24 : 8) && M.jump === j; i++) {
       const c = M.convos[j.k]; if (!c) return;
-      if (c.posts.has(j.id)) { if (kindOf(j.k) === 'diary') { M.jump = null; return readNote(j.k, c.posts.get(j.id)); } if (kindOf(j.k) === 'heap') { M.jump = null; return galOpen(j.k, c.posts.get(j.id)); } stick = false; return drawMain(); }
+      const p = j.thread ? [...c.posts.values()].find(x => threadId(j.k, x) === j.id) : c.posts.get(j.id);
+      if (p) j.id = p.key;
+      if (p) { if (kindOf(j.k) === 'diary') { M.jump = null; return readNote(j.k, p); } if (kindOf(j.k) === 'heap') { M.jump = null; return galOpen(j.k, p); } stick = false; return j.thread ? openThread(p) : drawMain(); }
       if (c.loaded && !c.older) break;
       if (!await loadConvo(j.k, !!c.loaded) && c.loaded) break;
     }
@@ -869,7 +928,7 @@ VIEWS.messages = (root, w) => {
         cont ? null : h('div', { class: 'mwho' }, h('span', { class: 'mname', title: p.author, onclick: e => profile(p.author, e.currentTarget) }, nick(p.author)), h('span', { class: 'mtime', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent)), p.edited ? h('span', { class: 'mtime' }, 'edited') : null),
         story(p.content),
         reactsEl(k, p, parent),
-        !parent && p.replyCount ? h('button', { class: 'mreplies', onclick: () => openThread(p) }, h('span', { class: 'rav' }, p.lastRepliers.slice(0, 3).map(s => avatar(s, 'xs'))), `${p.replyCount} ${p.replyCount === 1 ? 'reply' : 'replies'}`) : null),
+        !parent && p.replyCount ? h('button', { class: 'mreplies' + (((M.threads || {})[k] || {})[threadId(k, p)] ? ' n' : ''), onclick: () => openThread(p) }, h('span', { class: 'rav' }, p.lastRepliers.slice(0, 3).map(s => avatar(s, 'xs'))), `${p.replyCount} ${p.replyCount === 1 ? 'reply' : 'replies'}`) : null),
       h('div', { class: 'macts' },
         h('button', { class: 'wb', title: 'React', onclick: e => emojiPick(e.currentTarget, em => react(k, p, em, parent)) }, '☺'),
         !parent ? h('button', { class: 'wb', title: 'Reply in thread', onclick: () => openThread(p) }, icon('msg')) : null,
@@ -992,7 +1051,7 @@ VIEWS.messages = (root, w) => {
   // hide the list to give the conversation the whole window (kept per device; narrow windows show one at a time anyway)
   function toggleSide() { st.wide = !st.wide; localStorage.setItem('vantage-msg-wide', st.wide ? '1' : ''); sideState(); }
   function sideState() { pane.classList.toggle('wide', !!(st.wide && st.key)); const b = $('.sidebtn', main); if (b) { b.title = st.wide ? 'Show the list' : 'Hide the list'; b.classList.toggle('acc', !!st.wide); } }
-  function openThread(p) { st.thread = p.key; drawMain(); }
+  function openThread(p) { st.thread = p.key; seen(); drawMain(); }
   function threadPane(k, pk) {
     const c = M.convos[k], p = c && c.posts.get(pk);
     if (!p) return null;
@@ -1023,6 +1082,7 @@ VIEWS.messages = (root, w) => {
     }), c.older ? h('button', { class: 'btn older', onclick: () => loadConvo(k, true) }, 'Load older') : null));
   }
   function readNote(k, p) {
+    markThreadRead(k, p);
     const m = p.meta || {};
     const body = h('div', { class: 'mbody' }, h('article', { class: 'note-read' },
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: drawMain }, '‹ Notes'), h('span', { class: 'grow' }), canEdit(k, p) ? h('button', { class: 'btn', onclick: () => writeNote(k, p) }, icon('file'), 'Edit') : null),
@@ -1064,6 +1124,7 @@ VIEWS.messages = (root, w) => {
       })), c.older ? h('button', { class: 'btn older', onclick: () => loadConvo(k, true) }, 'Load older') : null);
   }
   function galOpen(k, p) {
+    markThreadRead(k, p);
     const col = $('.mcol', main);
     clear(col, h('div', { class: 'mbody' }, h('div', { class: 'pad' }, h('button', { class: 'btn', onclick: drawMain }, '‹ Gallery')),
       h('div', { class: 'galview' }, story(p.content)), h('div', { class: 'pad' }, h('div', { class: 'faint mono' }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleString()), reactsEl(k, p)),
@@ -1077,7 +1138,7 @@ VIEWS.messages = (root, w) => {
   }
   /* keep things fresh */
   offs.push(on('grew', () => { if (stick && scroller) scroller.scrollTop = scroller.scrollHeight; }), on('jump', jumpTo));
-  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); if (frame && away()) drawMain(); if (!st.key && M.ready) drawMain(); }));
+  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); drawThreads(); if (frame && away()) drawMain(); if (!st.key && M.ready) drawMain(); seen(); }));
   let lastKey = null;
   const watchKey = () => {
     if (lastKey === st.key) return; lastKey = st.key;
@@ -1086,7 +1147,7 @@ VIEWS.messages = (root, w) => {
       // don't yank a reader or note editor out from under the user
       if ($('.note-read, .galview, .mbody.pad', main)) return;
       away(); drawMain();
-      if (WM.focus === w && !document.hidden) { markConvoRead(st.key); st.read = true; }
+      seen();
     });
   };
   w.layers = () => { // what back closes, outermost first
@@ -1099,13 +1160,14 @@ VIEWS.messages = (root, w) => {
   w.onOpts = o => { if (o && o.key && o.key !== st.key) select(o.key, kindOf(o.key) === 'dm'); };
   const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } });
   ro.observe(pane);
-  const vis = () => { if (!document.hidden && st.key && WM.focus === w) { loadConvo(st.key); markConvoRead(st.key); st.read = true; } };
+  const vis = () => { if (!document.hidden && st.key && WM.focus === w) { loadConvo(st.key); seen(); } };
+  root.addEventListener('pointerdown', () => requestAnimationFrame(seen)); // coming back to this window
   document.addEventListener('visibilitychange', vis);
 
   drawSide(); drawMain();
   msgLoad().then(() => { if (st.key) select(st.key, kindOf(st.key) === 'dm'); });
   return () => {
-    offs.forEach(f => f()); if (watchKey.off) watchKey.off(); ro.disconnect();
+    clearTimeout(again); offs.forEach(f => f()); if (watchKey.off) watchKey.off(); ro.disconnect();
     document.removeEventListener('visibilitychange', vis);
     if (st.key) M.open.delete(st.key);
   };
