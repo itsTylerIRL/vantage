@@ -1179,3 +1179,24 @@ html.nomark #wallmark { display: none; }
 /* a channel you haven't joined */
 .mjoin { margin: auto; padding: 20px; max-width: 340px; text-align: center; display: grid; gap: 12px; justify-items: center; }
 .mjoin b { font-size: 16px; } .mjoin p { margin: 0; color: var(--dim); } .mjoin .btn { min-width: 120px; justify-content: center; }
+
+/* managing a group, over the Messages window */
+.gadm { position: absolute; inset: 0; z-index: 4; background: var(--solid); display: flex; flex-direction: column; min-height: 0; }
+.gadm.busy .gab { opacity: .55; pointer-events: none; }
+.gab { flex: 1; min-height: 0; overflow: auto; padding: 14px; } .gaw { max-width: 620px; margin: 0 auto; }
+.gatop { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; } .gatop .inp { flex: 1 1 120px; } .gah { margin: 16px 0 6px; }
+.galist { display: grid; }
+.garow { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 38px; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); text-align: left; }
+button.garow:hover { background: rgba(var(--acc-rgb), .07); } .garow.on b { color: var(--acc); } .garow > .ico { width: 13px; height: 13px; color: var(--dim); flex: none; }
+.gat { min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; } .gat b, .garow > b { font-weight: 600; overflow-wrap: anywhere; } .gat small { color: var(--faint); overflow-wrap: anywhere; }
+.gaform { display: grid; gap: 12px; margin-bottom: 26px; } .gaform h3 { margin: 0; font-size: 15px; } .gaform .row { gap: 8px; }
+.gaf { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; } .gaf .inp { width: 100%; height: 28px; } .gack { display: flex; align-items: center; gap: 8px; }
+.garoles { display: flex; flex-wrap: wrap; gap: 5px; } .gar { padding: 3px 10px; border: 1px solid var(--line2); border-radius: calc(999px * var(--rk)); background: none; color: var(--dim); } .gar.on { color: var(--acc); border-color: var(--acc); background: rgba(var(--acc-rgb), .12); }
+.msg.solo.narrow .mthread { position: absolute; }
+body.mobile .gadm .btn, body.mobile .gadm .inp { height: 34px; } body.mobile .gadm .inp { font-size: 16px; } body.mobile .gar { padding: 7px 13px; } body.mobile .garow { min-height: 46px; } body.mobile .gaf { grid-template-columns: 1fr; gap: 5px; }
+
+/* a channel on the desktop */
+.wbd.wchan { padding: 0; display: flex; flex-direction: column; min-height: 0; } .wchan > .msg { flex: 1; min-height: 0; height: auto; }
+.wchan .msg-main > .mhead { display: none; }
+.wrz { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; } .wrz::after { content: ''; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border: solid var(--dim); border-width: 0 1px 1px 0; opacity: 0; } .wdg:hover .wrz::after { opacity: 1; }
+.wpeek { display: grid; gap: 5px; width: 100%; border: 0; background: none; color: var(--text); text-align: left; overflow-wrap: anywhere; } .wpeek b { color: var(--acc); }

@@ -5,10 +5,10 @@
 'use strict';
 
 SYS.messages = { title: 'Messages', icon: 'msg', w: 1100, h: 700 };
-/* Vantage's own channel, in a public group. System has a way straight to it.
+/* Vantage's own channel, in a public group, as an app of its own: one conversation, no list.
    for development, another one:  localStorage['vantage-chat'] = '~nec/some-group chat/~nec/some-chat' */
 const VCHAT = (() => { let s = ''; try { s = localStorage.getItem('vantage-chat'); } catch { } const [group, nest] = (s || '~nosfyl/v1qudv4m chat/~nosfyl/vd32ccg').split(' '); return { group, nest }; })();
-SYS.chat = { title: 'Vantage Chat', icon: 'talk', go: () => openConvo(VCHAT.nest) };
+SYS.chat = { title: 'Vantage Chat', icon: 'talk', w: 560, h: 640 };
 
 const M = {
   ready: false, loading: null,
@@ -234,7 +234,7 @@ function toldAt(ms) {
 async function bannerNew(keys) {
   const p = S.L.prefs;
   if (p.dnd || p.muted.includes('sys:messages')) return;
-  const reading = k => M.open.has(k) && document.hasFocus() && !document.hidden;
+  const reading = k => inWin[k] > 0 && document.hasFocus() && !document.hidden;
   keys = keys.filter(k => !reading(k));
   if (!keys.length) return;
   try {
@@ -667,14 +667,59 @@ function shareSheet(w, m) {
 
 /* ---------- the window ---------- */
 function openConvo(k) {
+  if (k === VCHAT.nest) return openSys('chat');
   const w = openSys('messages', { key: k });
   return w;
 }
-VIEWS.messages = (root, w) => {
-  const st = { key: (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide'), unread: !!localStorage.getItem('vantage-msg-unread'), folded: new Set() };
+/* the conversations on screen. two windows can have the same one. a widget keeps its messages
+   coming too, but may be under a window, so it doesn't stop banners (inWin does) */
+const showing = {}, inWin = {};
+function shows(k, yes, widget) {
+  const n = yes ? 1 : -1; if (!widget) inWin[k] = (inWin[k] || 0) + n;
+  showing[k] = (showing[k] || 0) + n; if (showing[k] > 0) M.open.add(k); else { delete showing[k]; M.open.delete(k); }
+}
+/* any channel, on the desktop */
+WIDGETS.channel = {
+  title: 'Tlon channel…', w: 330, size: [250, 200, 380],
+  pick: () => pickChannel((nest, title) => addWidget('channel', { nest, title })),
+  render(b, wd) {
+    if (inMobile()) return peek(b, wd.nest);
+    b.classList.add('wchan');
+    const w = { widget: true, opts: {}, hot: false }, out = e => { w.hot = b.contains(e.target); };
+    document.addEventListener('pointerdown', out, true);
+    const stop = VIEWS.messages(b, w, wd.nest);
+    return () => { document.removeEventListener('pointerdown', out, true); stop(); };
+  },
+  menu: wd => [{ label: 'Open in a window', icon: 'max', on: () => openConvo(wd.nest) }, { label: 'Another channel…', icon: 'msg', on: () => pickChannel((nest, title) => { Object.assign(wd, { nest, title }); renderWidgets(); saveLayout(); }) }],
+};
+/* on a phone's home page: the last few lines, and a tap opens it */
+function peek(b, k) {
+  const draw = () => {
+    const c = M.convos[k], ps = c ? sorted(c).slice(-4) : [];
+    clear(b, h('button', { class: 'wpeek', onclick: () => openConvo(k) }, ps.length ? ps.map(p => h('div', null, h('b', null, nick(p.author)), ' ', plain(p.content).slice(0, 140) || '…')) : h('div', { class: 'empty' }, !c || !c.loaded ? 'Loading' : c.out ? 'Join' : 'No messages yet')));
+  };
+  const off = on('msg:' + k, draw); shows(k, true, true); draw(); loadConvo(k);
+  return () => { off(); shows(k, false, true); };
+}
+function pickChannel(go) {
+  const find = h('input', { class: 'inp', placeholder: 'Channel', spellcheck: 'false', autocapitalize: 'off' }), list = h('div', { class: 'shl' }), where = k => ((M.groups[groupOf(k)] || {}).meta || {}).title || '';
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), ks = Object.values(M.groups).flatMap(g => Object.keys(g.channels || {})).filter(k => KICON[kindOf(k)] && (!q || (convoTitle(k) + ' ' + where(k)).toLowerCase().includes(q))).sort((x, y) => ((M.heads[y] || {}).recency || 0) - ((M.heads[x] || {}).recency || 0)).slice(0, 60);
+    clear(list, ks.map(k => h('button', { class: 'mpk', onclick: () => { closePop(); go(k, convoTitle(k)); } }, h('span', { class: 'kic' }, KICON[kindOf(k)]), h('span', { class: 'ell' }, convoTitle(k)), h('span', { class: 'faint mono ell' }, where(k)))), ks.length ? null : h('div', { class: 'empty' }, M.ready ? 'No channels' : 'Loading'));
+  };
+  find.addEventListener('input', draw); find.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
+  const el = h('div', { class: 'pop share' }, h('div', { class: 'shf' }, find), list); draw();
+  openPop(el, innerWidth / 2 - 170, 100); if (!inMobile()) find.focus(); if (!M.ready) msgLoad().then(() => { if (popEl === el) draw(); });
+}
+VIEWS.chat = (root, w) => VIEWS.messages(root, w, VCHAT.nest);
+VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
+  const st = { key: solo || (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide'), unread: !!localStorage.getItem('vantage-msg-unread'), folded: new Set() };
   const side = h('div', { class: 'msg-side' });
   const main = h('div', { class: 'msg-main' });
-  const pane = h('div', { class: 'msg', }, side, main);
+  const pane = h('div', { class: 'msg' + (solo ? ' solo in' : '') }, solo ? null : side, main);
+  const here = () => w.widget ? w.hot || root.contains(document.activeElement) : WM.focus === w; // in use, so what it shows is being read
+  let held = null, adm = null; // the conversation we said is on screen; the group being managed
+  const manage = (f, n) => { if (adm) adm.close(); adm = manageGroup(pane, f, { done: () => { adm = null; } }); if (n) adm.editChan(n); };
   root.append(pane);
   const offs = [];
 
@@ -703,6 +748,7 @@ VIEWS.messages = (root, w) => {
   const rec = k => (M.heads[k] && M.heads[k].recency) || 0;
   let sideSig = null;
   function drawSide() {
+    if (solo) return;
     if (!M.ready) return clear(sideList, h('div', { class: 'empty' }, 'Loading'));
     const out = [];
     // invites first
@@ -754,6 +800,7 @@ VIEWS.messages = (root, w) => {
   }
   function groupMenu(f, g, x, y) {
     menu(x, y, [{ head: (g.meta && g.meta.title) || f },
+      canRun(f) ? { label: 'Manage', icon: 'gear', on: () => manage(f) } : null,
       { label: 'Mark all read', icon: 'check', on: () => Object.keys(g.channels || {}).forEach(markAllRead) },
       { label: 'Alerts…', icon: 'bell', on: () => levelMenu('group:' + f, x, y) },
       { label: 'Copy group ID', icon: 'copy', on: () => navigator.clipboard.writeText(f).then(() => toast('Copied', 'ok')) },
@@ -788,13 +835,15 @@ VIEWS.messages = (root, w) => {
   let drawId = 0, scroller = null, stick = true, frame = null, placed = false;
   const comps = {}; // one composer per conversation or thread, kept while others' messages redraw the list
   async function select(k, fresh) {
-    if (st.key) M.open.delete(st.key);
+    if (solo && k !== solo) return openConvo(k);
+    if (adm) adm.close();
+    if (held) shows(held, false, w.widget);
+    held = k; shows(k, true, w.widget);
     stick = true; scroller = null; // open at the newest
     if (st.key !== k) for (const x in comps) delete comps[x];
     st.key = k; st.thread = null; w.opts = { key: k }; frame = null; placed = false; st.full = false; st.seen = null;
     st.mark = M.unread[k] ? M.first[k] : null; st.read = false; // the line above what's new
     const replies = threadsLeft(k) && M.unread[k] <= threadsLeft(k); // nothing new but replies: go to them
-    M.open.add(k);
     watchKey();
     if (fresh && kindOf(k) === 'dm' && !M.dms.includes(k)) M.dms = [k, ...M.dms]; // shows until the first message makes it real
     pane.classList.add('in'); // narrow: show it right away, loading or not
@@ -808,7 +857,7 @@ VIEWS.messages = (root, w) => {
   let again = 0;
   function seen() {
     const c = M.convos[st.key];
-    if (!c || !c.loaded || document.hidden || WM.focus !== w || (st.narrow && !pane.classList.contains('in'))) return;
+    if (!c || !c.loaded || document.hidden || !here() || (st.narrow && !pane.classList.contains('in'))) return;
     st.read = true;
     if (!markConvoRead(st.key)) { clearTimeout(again); again = setTimeout(seen, 3100); }
     const p = st.thread && c.posts.get(st.thread); if (p) markThreadRead(st.key, p);
@@ -830,13 +879,14 @@ VIEWS.messages = (root, w) => {
     const kd = kindOf(k), c = M.convos[k];
     const g = isChan(k) && M.groups[groupOf(k)];
     const head = h('div', { class: 'mhead' },
-      h('button', { class: 'wb sidebtn' + (st.wide ? ' acc' : ''), title: st.wide ? 'Show the list' : 'Hide the list', onclick: toggleSide }, icon('side')),
-      h('button', { class: 'wb back', title: 'Back', onclick: () => pane.classList.remove('in') }, '‹'),
+      solo ? null : h('button', { class: 'wb sidebtn' + (st.wide ? ' acc' : ''), title: st.wide ? 'Show the list' : 'Hide the list', onclick: toggleSide }, icon('side')),
+      solo ? null : h('button', { class: 'wb back', title: 'Back', onclick: () => pane.classList.remove('in') }, '‹'),
       kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
       h('div', { class: 'grow' }, h('div', { class: 'mtitle' }, convoTitle(k)),
         h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k) || (k === VCHAT.nest ? VCHAT.group : k.split('/')[1])) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
       h('span', { class: 'mth' }),
       h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
+      !solo && isChan(k) && canRun(groupOf(k)) ? h('button', { class: 'wb', title: 'Manage channel', onclick: () => manage(groupOf(k), k) }, icon('gear')) : null,
       kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
       h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')));
     // a channel we aren't in: nothing to read or write yet
@@ -944,8 +994,8 @@ VIEWS.messages = (root, w) => {
           { label: 'Copy text', icon: 'copy', on: () => navigator.clipboard.writeText(plain(p.content)) },
           p.author !== me ? { label: 'Message ' + nick(p.author), icon: 'msg', on: () => select(p.author, true) } : null,
           canEdit(k, p) ? { label: 'Edit', icon: 'file', on: () => composerFor(k, parent || (st.thread === p.key && !parent && el.closest('.mthread') ? p : null)).edit(p, parent) } : null,
-          p.author === me ? '-' : null,
-          p.author === me ? { label: 'Delete', icon: 'x', danger: true, on: async () => { if (await confirmAct('Delete this message?')) delPost(k, p, parent).catch(() => toast('Delete failed', 'bad')); } } : null]); } }, icon('dots'))));
+          p.author === me || canRun(groupOf(k)) ? '-' : null,
+          p.author === me || canRun(groupOf(k)) ? { label: 'Delete', icon: 'x', danger: true, on: async () => { if (await confirmAct(p.author === me ? 'Delete this message?' : `Delete this message from ${nick(p.author)} for everyone?`)) delPost(k, p, parent).catch(() => toast('Delete failed', 'bad')); } } : null]); } }, icon('dots'))));
     return el;
   }
   const face = s => { const a = avatar(s); a.classList.add('go'); a.onclick = e => profile(s, e.currentTarget); return a; };
@@ -1141,7 +1191,7 @@ VIEWS.messages = (root, w) => {
 
   /* messages that land while you're elsewhere get the "new" line too */
   function away() {
-    if (!st.key || !M.unread[st.key] || (WM.focus === w && !document.hidden) || (st.mark && !st.read)) return false;
+    if (!st.key || !M.unread[st.key] || (here() && !document.hidden) || (st.mark && !st.read)) return false;
     st.mark = M.first[st.key] || null; st.read = false; return !!st.mark;
   }
   /* keep things fresh */
@@ -1160,15 +1210,16 @@ VIEWS.messages = (root, w) => {
   };
   w.layers = () => { // what back closes, outermost first
     const out = [];
-    if (st.narrow && pane.classList.contains('in')) out.push(() => pane.classList.remove('in'));
+    if (st.narrow && !solo && pane.classList.contains('in')) out.push(() => pane.classList.remove('in'));
     if (st.key && $('.note-read, .galview, .mbody.pad', main)) out.push(drawMain);
     if (st.thread) out.push(() => { st.thread = null; drawMain(); });
+    if (adm) out.push(() => adm.back());
     return out;
   };
   w.onOpts = o => { if (o && o.key && o.key !== st.key) select(o.key, kindOf(o.key) === 'dm'); };
   const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } });
   ro.observe(pane);
-  const vis = () => { if (!document.hidden && st.key && WM.focus === w) { loadConvo(st.key); seen(); } };
+  const vis = () => { if (!document.hidden && st.key && (w.widget || WM.focus === w)) { loadConvo(st.key); seen(); } };
   root.addEventListener('pointerdown', () => requestAnimationFrame(seen)); // coming back to this window
   document.addEventListener('visibilitychange', vis);
 
@@ -1177,7 +1228,8 @@ VIEWS.messages = (root, w) => {
   return () => {
     clearTimeout(again); offs.forEach(f => f()); if (watchKey.off) watchKey.off(); ro.disconnect();
     document.removeEventListener('visibilitychange', vis);
-    if (st.key) M.open.delete(st.key);
+    if (adm) adm.close();
+    if (held) shows(held, false, w.widget);
   };
 };
 const fmtT = ms => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: !S.L.prefs.h24 });

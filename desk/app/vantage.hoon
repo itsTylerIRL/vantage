@@ -663,6 +663,7 @@
       [%app ~]    [(give (respond 'text/javascript' (file /web/app/js))) state]
       [%style ~]  [(give (respond 'text/css' (file /web/style/css))) state]
       [%messages ~]  [(give (respond 'text/javascript' (file /web/messages/js))) state]
+      [%manage ~]    [(give (respond 'text/javascript' (file /web/manage/js))) state]
       ::  for widget pages: the look, and the line back to vantage
       ::
       [%widget ~]

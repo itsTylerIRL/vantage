@@ -919,7 +919,6 @@ function openApp(desk, { url, fresh } = {}) {
 }
 function openSys(kind, opts) {
   closeLauncher();
-  if (SYS[kind] && SYS[kind].go) return SYS[kind].go(); // a way into another window
   const ex = [...WM.wins.values()].find(w => w.kind === kind);
   if (ex) {
     if (opts) { ex.opts = opts; ex.onOpts && ex.onOpts(opts); }
@@ -1967,7 +1966,8 @@ function dataWidget(desk, d, again) {
 }
 /* everything that can be added: ours, then each app's */
 function widgetChoices() {
-  const own = Object.entries(WIDGETS).filter(([, T]) => !T.desk || (S.byDesk[T.desk] && S.byDesk[T.desk].zest === 'live')).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), has: hasW(k) && k !== 'notes', on: () => addWidget(k) }));
+  const own = Object.entries(WIDGETS).filter(([, T]) => !T.desk || (S.byDesk[T.desk] && S.byDesk[T.desk].zest === 'live')).map(([k, T]) => ({ label: T.title + (T.net ? ' (internet)' : ''), has: hasW(k) && k !== 'notes', on: () => T.pick ? T.pick() : addWidget(k) }));
+  if (WIDGETS.channel) own.push({ label: SYS.chat.title, has: S.L.widgets.some(w => w.nest === VCHAT.nest), on: () => addWidget('channel', { nest: VCHAT.nest, title: SYS.chat.title }) });
   const theirs = Object.entries(S.widgets || {}).flatMap(([desk, ws]) => ws.map(x => ({ desk, label: x.title, has: S.L.widgets.some(w => w.type === 'app' && w.desk === desk && w.wid === x.id), on: () => addWidget('app', { desk, wid: x.id, name: x.title }) })));
   return { own, theirs };
 }
@@ -2015,16 +2015,28 @@ function widgetEl(wd, mobile) {
   const bd = h('div', { class: 'wbd' });
   const hd = h('div', { class: 'wh' }, h('span', { class: 'lbl' }, wd.title || T.title),
     mobile ? [['↑', -1], ['↓', 1]].map(([t, n]) => h('button', { class: 'wb hm', title: n < 0 ? 'Move up' : 'Move down', onclick: () => moveWidget(wd, n) }, t)) : null,
-    h('button', { class: 'wb', title: 'Widget menu', onclick: e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, [...(T.menu ? T.menu() : []), { label: 'Remove widget', icon: 'x', danger: true, on: () => removeWidget(wd) }]); } }, icon('dots')));
-  const el = h('div', { class: 'wdg', 'data-w': wd.id, style: { width: T.w + 'px' } }, hd, bd);
+    h('button', { class: 'wb', title: 'Widget menu', onclick: e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, [...(T.menu ? T.menu(wd) : []), { label: 'Remove widget', icon: 'x', danger: true, on: () => removeWidget(wd) }]); } }, icon('dots')));
+  const el = h('div', { class: 'wdg', 'data-w': wd.id, style: { width: (wd.w || T.w) + 'px' } }, hd, bd);
   const draw = () => { if (wd.type === 'notes' && bd.firstChild) return; bd.replaceChildren(); return T.render(bd, wd); };
   const stop = draw();
   el._off = (T.on || []).map(ev => on(ev, draw));
   if (typeof stop === 'function') el._off.push(stop);
+  if (!mobile && T.size) { // [least width, least height, height]: its corner can be dragged
+    bd.style.height = (wd.h || T.size[2]) + 'px'; bd.style.maxHeight = 'calc(100vh - 130px)';
+    const rz = h('span', { class: 'wrz', title: 'Resize' }); el.append(rz);
+    rz.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+      const x = el.offsetLeft, y = el.offsetTop, w0 = el.offsetWidth, h0 = bd.offsetHeight, sx = e.clientX, sy = e.clientY, { W, H } = area(), rest = el.offsetHeight - h0;
+      Object.assign(el.style, { left: x + 'px', top: y + 'px', bottom: 'auto' }); document.body.classList.add('drag-on');
+      const mv = ev => { wd.w = clamp(Math.round((w0 + ev.clientX - sx) / 8) * 8, T.size[0], Math.max(T.size[0], W - x)); wd.h = clamp(Math.round((h0 + ev.clientY - sy) / 8) * 8, T.size[1], Math.max(T.size[1], H - y - rest)); el.style.width = wd.w + 'px'; bd.style.height = wd.h + 'px'; };
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('drag-on'); anchor([el], deskWidgets(), area()); saveLayout(); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    });
+  }
   if (!mobile) {
     const sp = dev().wpos[wd.id]; if (sp) { wd.x = sp.x; wd.y = sp.y; }
     if (sp && sp.a) putWidget(el, sp.a);
-    else { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - T.w)); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px'; }
+    else { const { W, H } = area(); wd.x = clamp(wd.x, 0, Math.max(0, W - (wd.w || T.w))); wd.y = clamp(wd.y, 0, Math.max(0, H - 60)); el.style.left = wd.x + 'px'; el.style.top = wd.y + 'px'; }
     hd.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('.wb')) return;
       e.preventDefault();
