@@ -146,7 +146,7 @@ async function api(path, opt) {
 }
 const post = (path, body) => api(path, { method: 'POST', body: body == null ? '' : JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 async function scry(app, path) {
-  const r = await req(`/~/scry/${app}${path}.json`);
+  const r = await req(`/~/scry/${app}${path}.json`, { signal: AbortSignal.timeout(60e3) }); // or one lost reply holds everything up
   if (!r.ok) throw new Error('scry ' + r.status);
   return r.json();
 }
@@ -419,45 +419,87 @@ async function sawDesk(desk) {
 /* ================= live connection (eyre channel) =================
    %hark and %docket push to us as things happen; polling stays as a slow fallback */
 const CH = (() => {
-  let uid = null, es = null, id = 0, acked = 0, retry = 0, live = false, timer = null;
+  let uid = null, es = null, id = 0, acked = 0, retry = 0, live = false, timer = null, opening = false, heard = 0, asking = false, hidden = 0;
   const subs = [], byId = {}, pokes = {};
   const ship = () => S.vitals && S.vitals.ship.slice(1);
-  const put = acts => fetch('/~/channel/' + uid, { method: 'PUT', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(acts) });
+  const put = (acts, to = uid) => fetch('/~/channel/' + to, { method: 'PUT', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(acts), signal: AbortSignal.timeout(30e3) });
+  const tell = acts => put(acts).then(r => { if (!r.ok) throw new Error('http ' + r.status); });
   const subAct = s => { s.id = ++id; byId[s.id] = s; return { id: s.id, action: 'subscribe', ship: ship(), app: s.app, path: s.path }; };
+  const again = s => { if (es && !s.dead && !byId[s.id]) tell([subAct(s)]).catch(fail); };
+  const resync = debounce(() => emit('resync'), 300); // something may have been missed: look again
   async function open() {
-    timer = null;
+    clearTimeout(timer); timer = null;
+    if (opening || es) return;
     if (!ship()) { timer = setTimeout(open, 2000); return; }
-    uid = Date.now() + '-' + rid(); acked = 0;
+    opening = true; uid = Date.now() + '-' + rid(); acked = 0;
+    for (const k in byId) delete byId[k];
     try {
       const first = subs.filter(s => !s.dead), r = await put(first.map(subAct));
       if (!r.ok) throw 0;
-      es = new EventSource('/~/channel/' + uid, { withCredentials: true });
-      es.onopen = () => { live = true; retry = 0; emit('live'); };
+      opening = false; heard = Date.now();
+      const me = es = new EventSource('/~/channel/' + uid, { withCredentials: true });
+      es.onopen = () => { if (es !== me) return; live = true; retry = 0; heard = Date.now(); emit('live'); resync(); };
       es.onmessage = msg;
-      es.onerror = fail;
+      es.onerror = () => { if (es === me) fail(); };
       const late = subs.filter(s => !s.dead && !first.includes(s)); // asked for while we were connecting
-      if (late.length) put(late.map(subAct)).catch(fail);
-    } catch { fail(); }
+      if (late.length) tell(late.map(subAct)).catch(fail);
+    } catch { opening = false; fail(); }
   }
   function msg(e) {
+    heard = Date.now();
     const n = +e.lastEventId || 0;
     if (n - acked >= 20) { acked = n; put([{ id: ++id, action: 'ack', 'event-id': n }]).catch(() => { }); }
     let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (m.response === 'diff' && byId[m.id]) byId[m.id].on(m.json);
-    else if (m.response === 'subscribe' && m.err && byId[m.id]) { console.warn('watch refused', byId[m.id].app, byId[m.id].path); const s = byId[m.id]; s.dead = true; delete byId[m.id]; s.dead0 && s.dead0(); }
-    else if (m.response === 'quit' && byId[m.id]) { const s = byId[m.id]; delete byId[m.id]; if (!s.dead) put([subAct(s)]).catch(fail); }
+    const s = byId[m.id];
+    if (m.response === 'diff' && s) s.on(m.json);
+    else if (m.response === 'subscribe' && s) {
+      if (!m.err) { s.wait = 0; if (s.lost) { s.lost = false; resync(); } return; }
+      delete byId[m.id];
+      if (s.dead0) { s.dead = true; return s.dead0(); }
+      // an app that's updating says no for a moment: keep asking, less and less often
+      if (!s.wait) console.warn('watch refused', s.app, s.path);
+      s.lost = true; s.wait = Math.min(600e3, (s.wait || 1000) * 2); setTimeout(again, s.wait, s);
+    }
+    else if (m.response === 'quit' && s) { delete byId[m.id]; s.lost = true; again(s); }
     else if (m.response === 'poke' && pokes[m.id]) { const pk = pokes[m.id]; delete pokes[m.id]; m.err ? pk.no(new Error('nack')) : pk.ok(); }
   }
+  function drop() { live = false; if (es) { es.close(); es = null; put([{ id: ++id, action: 'delete' }]).catch(() => { }); } emit('live'); }
   function fail() {
-    live = false; emit('live');
-    if (es) { es.close(); es = null; }
+    if (opening) return;
+    drop();
     if (!timer) timer = setTimeout(open, Math.min(30000, 1000 * 2 ** retry++));
   }
+  /* a stream can die without a word (sleep, a changed network, a proxy), and eyre's
+     heartbeats can't be seen from here. so when it's been quiet, ask for a sound */
+  async function check(ms) {
+    if (!uid || opening) return;
+    if (!es) return open();
+    if (asking) return;
+    asking = true;
+    const me = es, t0 = Date.now(), pid = ++id;
+    try {
+      await tell([{ id: pid, action: 'subscribe', ship: ship(), app: 'vantage', path: '/ping' }]);
+      while (es === me && heard < t0 && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 250));
+    } catch { }
+    asking = false;
+    if (es !== me) return;
+    if (heard < t0) { retry = 0; fail(); } else put([{ id: ++id, action: 'unsubscribe', subscription: pid }]).catch(() => { });
+  }
+  const back = () => { hidden = 0; if (!es || Date.now() - heard > 5000) check(8000); };
+  setInterval(() => {
+    // on http/1.1 all tabs share six connections: one left in the background gives its up, and polls
+    if (document.hidden && hidden && Date.now() - hidden > 5 * 60e3 && feedOld() && !subs.some(s => s.dead0 && !s.dead)) { if (es) drop(); clearTimeout(timer); timer = null; return; }
+    if (es && Date.now() - heard > 45e3) check(25e3);
+  }, 15e3);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hidden = Date.now(); else back(); });
+  if (document.hidden) hidden = Date.now();
+  addEventListener('online', back);
+  addEventListener('pageshow', e => { if (e.persisted) { if (es) { es.close(); es = null; } live = false; back(); } }); // leaving closed the channel
   addEventListener('pagehide', () => { if (uid) fetch('/~/channel/' + uid, { method: 'PUT', keepalive: true, credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: ++id, action: 'delete' }]) }); });
   return {
     watch(app, path, on, dead) { // → stop watching
       const s = { app, path, on, dead0: dead }; subs.push(s);
-      if (es) put([subAct(s)]).catch(fail);
+      if (es) tell([subAct(s)]).catch(fail);
       return () => {
         if (!subs.includes(s)) return;
         subs.splice(subs.indexOf(s), 1);
@@ -2922,7 +2964,7 @@ async function boot() {
   CH.watch('hark', '/ui', onHark);
   CH.watch('docket', '/charges', debounce(loadDesks, 600));
   CH.start();
-  on('live', renderTray);
+  on('live', renderTray); on('resync', loadHark);
   on('pals', renderTray);
   on('hark', () => { renderTasks(); if (inMobile()) renderMobile(); });
   on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); redrawApps(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });

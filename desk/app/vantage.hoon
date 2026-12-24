@@ -212,8 +212,9 @@
   |=  =path
   ^-  (quip card _this)
   ?:  ?=([%http-response @ ~] path)  `this
-  ?.  ?=([%logs ~] path)  (on-watch:def path)
   ?>  =(our.bowl src.bowl)
+  ?:  ?=([%ping ~] path)  `this  ::  a page asking if its stream still works
+  ?.  ?=([%logs ~] path)  (on-watch:def path)
   :_  this
   [%pass /logs %arvo %d %logs `~]~
 ::

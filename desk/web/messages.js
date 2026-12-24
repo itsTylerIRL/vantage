@@ -107,14 +107,14 @@ async function msgLoad() {
   if (M.loading) return M.loading;
   M.loading = (async () => {
     const [groups, dms, clubs, heads, inv] = await Promise.all([
-      scry('groups', '/v3/groups').catch(() => ({})),
-      scry('chat', '/dm').catch(() => []),
-      scry('chat', '/clubs').catch(() => ({})),
-      scry('groups-ui', '/v4/heads').catch(() => ({})),
-      scry('chat', '/dm/invited').catch(() => []),
+      scry('groups', '/v3/groups').catch(() => M.groups), // no answer: keep what we had
+      scry('chat', '/dm').catch(() => M.dms),
+      scry('chat', '/clubs').catch(() => M.clubs),
+      scry('groups-ui', '/v4/heads').catch(() => null),
+      scry('chat', '/dm/invited').catch(() => M.dmInvites),
     ]);
     M.groups = groups || {}; M.dms = dms || []; M.clubs = clubs || {}; M.dmInvites = inv || [];
-    M.heads = {};
+    if (heads) M.heads = {};
     for (const x of (heads && heads.channels) || []) M.heads[x.nest] = x;
     for (const x of (heads && heads.dms) || []) M.heads[typeof x.whom === 'string' ? x.whom : x.whom.ship || x.whom.club] = x;
     await Promise.all([msgActivity(), msgContacts(), msgForeigns(), msgVolumes()]);
@@ -277,12 +277,22 @@ function postsPath(k, which, cursor, n = 50) {
   if (kd === 'dm') return ['chat', `/v4/dm/${k}/writs/${seg}/heavy`];
   return ['chat', `/v4/club/${k}/writs/${seg}/heavy`];
 }
-async function loadConvo(k, older) {
+async function loadConvo(k, older, quiet) { // quiet: only redraw if something's different
   const c = M.convos[k] = M.convos[k] || { posts: new Map(), older: null, loaded: false };
   if (older && !c.older) return false;
   const [app, path] = postsPath(k, older ? 'older' : 'newest', c.older);
-  let r; try { r = await scry(app, path); c.out = false; } catch (e) { c.out = isChan(k) && !c.posts.size && /scry 404/.test(e.message); c.loaded = true; emit('msg:' + k); return false; }
+  const my = older ? 0 : c.asked = (c.asked || 0) + 1;
+  let r; try { r = await scry(app, path); if (c.out) quiet = false; c.out = false; } catch (e) { c.out = isChan(k) && !c.posts.size && /scry 404/.test(e.message); c.loaded = true; emit('msg:' + k); return false; }
   const items = r.posts || r.writs || {};
+  // go on from the oldest one here: the ship's own marker is the one after it, undotted, and asking from there skips it
+  const next = r.older ? Object.keys(items).reduce((a, b) => a == null || unDot(b) < unDot(a) ? b : a, null) : null;
+  if (!older) {
+    if (my < (c.got || 0)) return true; // a later answer got here first
+    c.got = my; const was = c.sig; c.sig = JSON.stringify(items); if (quiet && c.loaded && was === c.sig) return true;
+    // away for longer than a page: don't join old and new over a hole
+    const lo = Object.keys(items).map(unDot).reduce((a, b) => a == null || b < a ? b : a, null);
+    if (c.loaded && c.posts.size && lo != null && [...c.posts.values()].every(p => p.sort < lo)) { c.posts.clear(); c.older = null; }
+  }
   for (const [id, raw] of Object.entries(items)) {
     const p = norm(raw, id);
     if (p) c.posts.set(id, p); else c.posts.delete(id); // tombstones and deletions
@@ -292,8 +302,7 @@ async function loadConvo(k, older) {
     const ks = Object.keys(items).map(unDot); const lo = ks.length ? ks.reduce((a, b) => a < b ? a : b) : null;
     if (lo != null) for (const [id, p] of c.posts) if (p.sort >= lo && !(id in items)) c.posts.delete(id);
   }
-  if (!older || r.older) c.older = older ? r.older : (c.older && c.loaded ? c.older : r.older);
-  if (older && !r.older) c.older = null;
+  if (older) c.older = next; else if (!c.loaded || c.posts.size <= Object.keys(items).length) c.older = next;
   c.loaded = true;
   meet([...new Set([...c.posts.values()].flatMap(p => [p.author, ...p.lastRepliers]))]);
   emit('msg:' + k);
@@ -617,6 +626,17 @@ function dropPictures(el, go) {
 }
 const blockName = v => { const b = v.block || {}; return b.image ? '' : b.link ? 'link' : b.cite ? 'quote' : b.listing ? 'list' : b.header ? 'heading' : 'block'; };
 
+/* who can read a conversation, by the group's own rules: everyone in the group, or if the
+   channel names roles, whoever has one of them, and always those who run the group */
+function readersOf(k) { // null: can't say
+  if (kindOf(k) === 'dm') return { open: false, ships: [...new Set([our(), k])] };
+  if (!isChan(k)) { const c = M.clubs[k]; return c ? { open: false, ships: [...new Set(c.team || [])], asked: (c.hive || []).filter(s => !(c.team || []).includes(s)) } : null; }
+  const f = groupOf(k), g = M.groups[f]; if (!g) return null;
+  const rs = g.channels[k].readers || [];
+  return { f, roles: rs, open: !rs.length && (g.admissions || {}).privacy === 'public',
+    ships: Object.keys(g.seats || {}).filter(s => !rs.length || runsGroup(f, s) || ((g.seats[s] || {}).roles || []).some(r => rs.includes(r))) };
+}
+
 /* who can be mentioned here: the people in it first, then everyone we know by name */
 function peopleIn(k) {
   const g = isChan(k) && M.groups[groupOf(k)], c = M.convos[k], club = M.clubs[k];
@@ -713,10 +733,11 @@ function pickChannel(go) {
 }
 VIEWS.chat = (root, w) => VIEWS.messages(root, w, VCHAT.nest);
 VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
-  const st = { key: solo || (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide'), unread: !!localStorage.getItem('vantage-msg-unread'), folded: new Set() };
+  const st = { key: solo || (w.opts && w.opts.key) || null, thread: null, q: '', collapsed: new Set(JSON.parse(localStorage.getItem('vantage-msg-collapsed') || '[]')), narrow: false, wide: !!localStorage.getItem('vantage-msg-wide'), unread: !!localStorage.getItem('vantage-msg-unread'), people: !!localStorage.getItem('vantage-msg-people'), over: false, folded: new Set() };
   const side = h('div', { class: 'msg-side' });
   const main = h('div', { class: 'msg-main' });
-  const pane = h('div', { class: 'msg' + (solo ? ' solo in' : '') }, solo ? null : side, main);
+  const ppl = h('div', { class: 'msg-ppl', hidden: true });
+  const pane = h('div', { class: 'msg' + (solo ? ' solo in' : '') }, solo ? null : side, main, ppl);
   const here = () => w.widget ? w.hot || root.contains(document.activeElement) : WM.focus === w; // in use, so what it shows is being read
   let held = null, adm = null; // the conversation we said is on screen; the group being managed
   const manage = (f, n) => { if (adm) adm.close(); adm = manageGroup(pane, f, { done: () => { adm = null; } }); if (n) adm.editChan(n); };
@@ -841,6 +862,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     held = k; shows(k, true, w.widget);
     stick = true; scroller = null; // open at the newest
     if (st.key !== k) for (const x in comps) delete comps[x];
+    if (st.key !== k) { st.over = false; pplAll = false; pplFind.value = ''; }
     st.key = k; st.thread = null; w.opts = { key: k }; frame = null; placed = false; st.full = false; st.seen = null;
     st.mark = M.unread[k] ? M.first[k] : null; st.read = false; // the line above what's new
     const replies = threadsLeft(k) && M.unread[k] <= threadsLeft(k); // nothing new but replies: go to them
@@ -888,9 +910,10 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
       h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
       !solo && isChan(k) && canRun(groupOf(k)) ? h('button', { class: 'wb', title: 'Manage channel', onclick: () => manage(groupOf(k), k) }, icon('gear')) : null,
       kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
-      h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')));
+      h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')),
+      readersOf(k) ? h('button', { class: 'wb pplbtn', title: 'Who can read this', onclick: togglePeople }, icon('users')) : null);
     // a channel we aren't in: nothing to read or write yet
-    if (c && c.loaded && c.out) { frame = null; return clear(main, head, joinCard(k)); }
+    if (c && c.loaded && c.out) { frame = null; clear(main, head, joinCard(k)); return drawPeople(); }
     const body = h('div', { class: 'mbody' }), talk = kd === 'chat' || kd === 'dm' || kd === 'club';
     body.addEventListener('load', () => { if (stick && body === scroller) body.scrollTop = body.scrollHeight; }, true); // pictures arrive late
     if (talk && frame && frame.k === k && frame.thread === st.thread && frame.col.isConnected && (!st.thread || c.posts.has(st.thread))) {
@@ -903,7 +926,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
       clear(main, head, h('div', { class: 'mcols' }, col, th && th.el));
       frame = talk ? { k, thread: st.thread, head, body, col, jump, tb: th && th.tb } : null;
     }
-    drawThreads();
+    drawThreads(); drawPeople();
     if (!c || !c.loaded) return add(body, busy());
     if (kd === 'diary') return notebook(body, k, c, my);
     if (kd === 'heap') return gallery(body, k, c, my);
@@ -1110,6 +1133,41 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   function toggleSide() { st.wide = !st.wide; localStorage.setItem('vantage-msg-wide', st.wide ? '1' : ''); sideState(); }
   function sideState() { pane.classList.toggle('wide', !!(st.wide && st.key)); const b = $('.sidebtn', main); if (b) { b.title = st.wide ? 'Show the list' : 'Hide the list'; b.classList.toggle('acc', !!st.wide); } }
   function openThread(p) { st.thread = p.key; seen(); drawMain(); }
+
+  /* who can read this. beside the conversation where there's room, over it where there isn't
+     (only the first is remembered) */
+  let pplSig = null, pplAll = false;
+  const pplOn = () => !w.widget && !!st.key && (st.narrow ? !!st.over : st.people && !(st.thread && pane.clientWidth < 1000)) && !!readersOf(st.key);
+  function togglePeople() {
+    if (st.narrow) st.over = !st.over;
+    else if (st.people && !pplOn()) { st.thread = null; drawMain(); } // it was hidden behind a thread
+    else { st.people = !st.people; localStorage.setItem('vantage-msg-people', st.people ? '1' : ''); }
+    drawPeople();
+  }
+  const pplFind = h('input', { class: 'inp', placeholder: 'Filter', spellcheck: 'false', autocapitalize: 'off', oninput: () => { pplAll = false; drawPeople(); } });
+  const pplN = h('span', { class: 'lbl grow ell' }), pplList = h('div', { class: 'ppll' });
+  add(ppl, h('div', { class: 'mhead sm' }, pplN, h('button', { class: 'wb', title: 'Close', onclick: togglePeople }, icon('x'))), h('div', { class: 'pplf' }, pplFind), pplList);
+  function drawPeople() {
+    const yes = pplOn(), b = $('.pplbtn', main); ppl.hidden = !yes;
+    if (b) { b.classList.toggle('acc', yes); b.setAttribute('aria-pressed', yes); }
+    if (!yes) { pplSig = null; clear(pplList); return; } // drawn afresh when it's next opened
+    const r = readersOf(st.key), g = r.f && M.groups[r.f], few = r.ships.length <= 12;
+    if (few) pplFind.value = ''; pplFind.parentNode.hidden = few;
+    const q = pplFind.value.trim().toLowerCase(), hit = s => !q || (s + ' ' + nick(s)).toLowerCase().includes(q), name = {};
+    for (const s of r.ships) name[s] = nick(s).replace(/^~/, '').toLowerCase();
+    const known = s => +!!(M.contacts[s] || {}).nickname, ss = r.ships.filter(hit).sort((a, b) => known(b) - known(a) || (name[a] < name[b] ? -1 : 1));
+    const host = r.f && hostOf(r.f), boss = r.f ? ss.filter(s => runsGroup(r.f, s)).sort((a, b) => (b === host) - (a === host)) : [], rest = ss.filter(s => !boss.includes(s));
+    const roles = s => g ? (((g.seats || {})[s] || {}).roles || []).filter(x => !(g.admins || []).includes(x)).map(x => ((g.roles || {})[x] || {}).title || x).join(', ') : '';
+    const max = pplAll ? Infinity : 150, sig = JSON.stringify([st.key, pplAll, r.ships.length, r.open, r.roles, boss.map(s => [s, nick(s), picOf(s), roles(s)]), rest.slice(0, max).map(s => [s, nick(s), picOf(s), roles(s), !!sigilUrl(s)]), rest.length, r.asked]);
+    if (sig === pplSig) return;
+    const same = pplSig && JSON.parse(pplSig)[0] === st.key, at = same ? pplList.scrollTop : 0; pplSig = sig;
+    pplN.textContent = r.ships.length + ' can read'; pplN.title = r.roles && r.roles.length ? 'Only ' + r.roles.map(x => ((g.roles || {})[x] || {}).title || x).join(', ') + ' and admins' : '';
+    const row = s => h('button', { class: 'pplr', title: s, onclick: e => profile(s, e.currentTarget) }, avatar(s, 'sm'), h('span', { class: 'grow ell' }, nick(s)), s === host ? h('span', { class: 'faint' }, 'host') : roles(s) ? h('span', { class: 'faint ell pplro' }, roles(s)) : null);
+    const part = (l, xs) => xs.length ? [h('div', { class: 'lbl pplh' }, l), xs.map(row)] : null;
+    clear(pplList, part('Admins', boss), part(r.f ? 'Members' : 'People', rest.slice(0, max)), rest.length > max ? h('button', { class: 'btn older', onclick: () => { pplAll = true; drawPeople(); } }, 'Show ' + (rest.length - max) + ' more') : null,
+      part('Invited', (r.asked || []).filter(hit)), r.open && !q ? h('div', { class: 'faint pplo' }, 'Public group: anyone else on Urbit can read this too') : null, ss.length || (r.asked || []).some(hit) ? null : h('div', { class: 'empty' }, 'No matches'));
+    pplList.scrollTop = at; meet([...boss, ...rest.slice(0, 150)]);
+  }
   function threadPane(k, pk) {
     const c = M.convos[k], p = c && c.posts.get(pk);
     if (!p) return null;
@@ -1196,7 +1254,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   }
   /* keep things fresh */
   offs.push(on('grew', () => { if (stick && scroller) scroller.scrollTop = scroller.scrollHeight; }), on('jump', jumpTo));
-  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); drawThreads(); if (frame && away()) drawMain(); if (!st.key && M.ready) drawMain(); seen(); }));
+  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); drawThreads(); drawPeople(); if (frame && away()) drawMain(); if (!st.key && M.ready) drawMain(); seen(); }));
   let lastKey = null;
   const watchKey = () => {
     if (lastKey === st.key) return; lastKey = st.key;
@@ -1213,13 +1271,14 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     if (st.narrow && !solo && pane.classList.contains('in')) out.push(() => pane.classList.remove('in'));
     if (st.key && $('.note-read, .galview, .mbody.pad', main)) out.push(drawMain);
     if (st.thread) out.push(() => { st.thread = null; drawMain(); });
+    if (st.narrow && st.over) out.push(togglePeople);
     if (adm) out.push(() => adm.back());
     return out;
   };
   w.onOpts = o => { if (o && o.key && o.key !== st.key) select(o.key, kindOf(o.key) === 'dm'); };
-  const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } });
+  const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } if (ppl.hidden === pplOn()) drawPeople(); });
   ro.observe(pane);
-  const vis = () => { if (!document.hidden && st.key && (w.widget || WM.focus === w)) { loadConvo(st.key); seen(); } };
+  const vis = () => { if (!document.hidden && st.key && (w.widget || WM.focus === w)) seen(); };
   root.addEventListener('pointerdown', () => requestAnimationFrame(seen)); // coming back to this window
   document.addEventListener('visibilitychange', vis);
 
@@ -1293,10 +1352,9 @@ function createGroup() {
 
 /* keep unread counts for the taskbar even when the window is closed */
 setTimeout(() => { if (typeof S !== 'undefined' && S.L) msgLoad().catch(() => { }); }, 2500);
-/* the stream can die quietly (sleep, a changed network), so ask as well: after a
-   reconnect, on coming back, and now and then, in the background too */
-const catchUp = debounce(() => { if (M.ready) msgActivity(); }, 1000);
-let wasLive = false;
-on('live', () => { if (CH.live && !wasLive) catchUp(); wasLive = CH.live; });
+/* what the stream may have missed: everything after a reconnect, else what's on screen
+   and what's unread, on coming back and now and then, in the background too */
+const catchUp = () => { if (!M.ready) return; msgActivity(); headsSoon(); for (const k of M.open) loadConvo(k, false, true); };
+on('resync', () => { if (!M.ready) return; msgLoad().catch(() => { }); for (const k of M.open) loadConvo(k, false, true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
 setInterval(catchUp, 60e3);

@@ -681,6 +681,14 @@ body:not(.touch) .m:hover .macts, .m.act .macts { display: flex; }
 .mcomp { flex: 1; min-width: 0; resize: none; min-height: 32px; max-height: 160px; padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line2); border-radius: calc(4px * var(--rk)); color: var(--text); font: 12.5px/1.4 var(--body, inherit); outline: none; }
 .mcomp:focus { border-color: var(--acc); }
 .mthread { flex: 0 0 340px; display: flex; flex-direction: column; border-left: 1px solid var(--line); min-width: 0; }
+.msg-ppl { flex: 0 0 210px; width: 210px; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--side); min-height: 0; }
+.msg-ppl[hidden], .pplf[hidden] { display: none; }
+.msg-ppl .mhead.sm { height: 47px; } .pplf { padding: 8px 10px 2px; } .pplf .inp { width: 100%; }
+.ppll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 10px; } .pplh { padding: 10px 12px 4px; }
+.pplr { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 12px; border: 0; background: none; color: var(--text2); text-align: left; cursor: pointer; }
+.pplr:hover { background: var(--panel2); color: var(--text); } .pplr .faint { font-size: 10px; } .pplro { max-width: 45%; flex: none; } .pplo { padding: 12px; font-size: 11px; line-height: 1.45; }
+.msg.narrow .msg-ppl { position: absolute; inset: 0; width: auto; z-index: 3; background: var(--solid); border-left: 0; }
+body.mobile .msg-ppl .mhead { padding: 4px 4px 4px 12px; } body.mobile .pplr { min-height: 44px; font-size: 14px; } body.mobile .pplf .inp { height: 34px; font-size: 16px; }
 .btn.older { display: block; margin: 6px auto; }
 .nbl { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; padding: 12px 14px; }
 .nbc { border: 1px solid var(--line2); border-radius: calc(6px * var(--rk)); cursor: pointer; overflow: hidden; background: var(--panel); }
