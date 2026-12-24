@@ -701,7 +701,7 @@ body:not(.touch) .m:hover .macts, .m.tap .macts { display: flex; }
 .msg-ppl .mhead.sm { height: 47px; } .pplf { padding: 8px 10px 2px; } .pplf .inp { width: 100%; }
 .ppll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 10px; } .pplh { padding: 10px 12px 4px; }
 .pplr { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 12px; border: 0; background: none; color: var(--text2); text-align: left; cursor: pointer; }
-.pplr:hover { background: var(--panel2); color: var(--text); } .pplr .faint { font-size: 10px; } .pplro { max-width: 45%; flex: none; } .pplo { padding: 12px; font-size: 11px; line-height: 1.45; }
+.pplr:hover { background: var(--panel2); color: var(--text); } .pplr .faint { font-size: 10px; } .pplro { max-width: 45%; flex: none; }
 .msg.narrow .msg-ppl { position: absolute; inset: 0; width: auto; z-index: 3; background: var(--solid); border-left: 0; }
 body.mobile .msg-ppl .mhead { padding: 4px 4px 4px 12px; } body.mobile .pplr { min-height: 44px; font-size: 14px; } body.mobile .pplf .inp { height: 34px; font-size: 16px; }
 .btn.older { display: block; margin: 6px auto; }

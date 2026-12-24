@@ -1271,11 +1271,11 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     const max = pplAll ? Infinity : 150, sig = JSON.stringify([st.key, pplAll, r.ships.length, r.open, r.roles, boss.map(s => [s, nick(s), picOf(s), roles(s)]), rest.slice(0, max).map(s => [s, nick(s), picOf(s), roles(s), !!sigilUrl(s)]), rest.length, r.asked]);
     if (sig === pplSig) return;
     const same = pplSig && JSON.parse(pplSig)[0] === st.key, at = same ? pplList.scrollTop : 0; pplSig = sig;
-    pplN.textContent = r.ships.length + ' can read'; pplN.title = r.roles && r.roles.length ? 'Only ' + r.roles.map(x => ((g.roles || {})[x] || {}).title || x).join(', ') + ' and admins' : '';
+    pplN.textContent = plural(r.ships.length, 'person', 'people'); pplN.title = r.roles && r.roles.length ? 'Only ' + r.roles.map(x => ((g.roles || {})[x] || {}).title || x).join(', ') + ' and admins' : '';
     const row = s => h('button', { class: 'pplr', title: s, onclick: e => profile(s, e.currentTarget) }, avatar(s, 'sm'), h('span', { class: 'grow ell' }, nick(s)), s === host ? h('span', { class: 'faint' }, 'host') : roles(s) ? h('span', { class: 'faint ell pplro' }, roles(s)) : null);
     const part = (l, xs) => xs.length ? [h('div', { class: 'lbl pplh' }, l), xs.map(row)] : null;
     clear(pplList, part('Admins', boss), part(r.f ? 'Members' : 'People', rest.slice(0, max)), rest.length > max ? h('button', { class: 'btn older', onclick: () => { pplAll = true; drawPeople(); } }, 'Show ' + (rest.length - max) + ' more') : null,
-      part('Invited', (r.asked || []).filter(hit)), r.open && !q ? h('div', { class: 'faint pplo' }, 'Public group: anyone else on Urbit can read this too') : null, ss.length || (r.asked || []).some(hit) ? null : h('div', { class: 'empty' }, 'No matches'));
+      part('Invited', (r.asked || []).filter(hit)), ss.length || (r.asked || []).some(hit) ? null : h('div', { class: 'empty' }, 'No matches'));
     pplList.scrollTop = at; meet([...boss, ...rest.slice(0, 150)]);
   }
   function threadPane(k, pk) {
