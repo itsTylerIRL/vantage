@@ -528,42 +528,51 @@ const CH = (() => {
 })();
 
 /* ================= pals ================= */
-const PALS = { ok: false, list: [], st: {}, at: 0 };
+const PALS = { ok: false, list: [], st: {}, at: 0, seen: {}, miss: {}, busy: false };
+// what we last knew is shown at once, and stays until a check says otherwise
+try { const o = JSON.parse(localStorage.getItem('vantage-pals')); if (o && Date.now() - o.at < 864e5) Object.assign(PALS, { ok: true, list: o.list, st: o.st, seen: o.seen }); } catch { }
+const keepPals = () => { try { localStorage.setItem('vantage-pals', JSON.stringify({ at: Date.now(), list: PALS.list, st: PALS.st, seen: PALS.seen })); } catch { } };
 async function loadPals() {
   try {
     const j = await scry('pals', '/json');
     const out = Object.keys(j.outgoing || {}).map(x => x.replace(/^~/, '')), inc = Object.keys(j.incoming || {}).map(x => x.replace(/^~/, ''));
     PALS.list = [...new Set([...out, ...inc])].sort().map(x => ({ ship: '~' + x, mutual: out.includes(x) && inc.includes(x), theirs: !out.includes(x) }));
     PALS.ok = true;
-  } catch { PALS.ok = false; }
+  } catch { if (S.desks.length && !S.byDesk.pals) PALS.ok = false; } // one lost reply isn't "no pals"
   emit('pals');
 }
 /* reachability, via landscape's %vitals: poke a check, read the verdict a bit later */
-async function checkPals() {
-  if (!PALS.ok || !PALS.list.length) return;
-  PALS.at = Date.now();
-  const ships = PALS.list.slice(0, 40).map(p => p.ship);
-  // a check from the last 10 minutes is good enough to show while we run a fresh one
-  await Promise.all(ships.map(async s => {
-    try { const v = await scry('vitals', '/ship/' + s); const c = v.status && v.status.complete; if (c && c !== 'no-data' && Date.now() - v.timestamp < 600e3) PALS.st[s] = c === 'yes' ? 'online' : 'offline'; } catch { }
-  }));
-  ships.forEach(s => { if (!PALS.st[s]) PALS.st[s] = 'checking'; });
-  emit('pals');
-  await Promise.all(ships.map(s => CH.poke('vitals', 'run-check', s).catch(() => { })));
-  for (const wait of [4000, 8000, 15000]) {
-    await new Promise(r => setTimeout(r, wait));
-    await Promise.all(ships.map(async s => {
-      try {
-        const v = await scry('vitals', '/ship/' + s);
-        const c = v.status && v.status.complete;
-        if (c === 'yes') PALS.st[s] = 'online'; else if (c && c !== 'no-data') PALS.st[s] = 'offline';
-      } catch { PALS.st[s] = 'unknown'; }
-    }));
-    emit('pals');
-  }
-  ships.forEach(s => { if (PALS.st[s] === 'checking') PALS.st[s] = 'unknown'; });
-  emit('pals');
+async function readPal(s) {
+  try {
+    const v = await scry('vitals', '/ship/' + s), c = v.status && v.status.complete;
+    if (!c || c === 'no-data' || !(v.timestamp > (PALS.seen[s] || 0))) return;
+    PALS.seen[s] = v.timestamp;
+    if (c === 'yes') { PALS.st[s] = 'online'; PALS.miss[s] = 0; return; }
+    // a single missed check is often just a hiccup: it takes two in a row to go offline
+    PALS.miss[s] = (PALS.miss[s] || 0) + 1;
+    if (PALS.st[s] !== 'online' || PALS.miss[s] > 1) PALS.st[s] = 'offline';
+  } catch { }
 }
+async function checkPals() {
+  if (!PALS.ok || !PALS.list.length || PALS.busy) return;
+  PALS.busy = true; PALS.at = Date.now();
+  try {
+    // 40 at a time, the ones we've gone longest without hearing about first
+    const ships = PALS.list.map(p => p.ship).sort((a, b) => (PALS.seen[a] || 0) - (PALS.seen[b] || 0)).slice(0, 40);
+    await Promise.all(ships.map(readPal));
+    ships.forEach(s => { if (!PALS.st[s] || PALS.st[s] === 'unknown') PALS.st[s] = 'checking'; });
+    emit('pals');
+    await Promise.all(ships.map(s => CH.poke('vitals', 'run-check', s).catch(() => { })));
+    for (const wait of [4000, 8000, 15000]) {
+      await new Promise(r => setTimeout(r, wait));
+      await Promise.all(ships.map(readPal));
+      emit('pals');
+    }
+    ships.forEach(s => { if (PALS.st[s] === 'checking') PALS.st[s] = 'unknown'; });
+    keepPals(); emit('pals');
+  } finally { PALS.busy = false; }
+}
+const palsKnown = () => PALS.list.some(p => /line$/.test(PALS.st[p.ship]));
 const palsOnline = () => PALS.list.filter(p => PALS.st[p.ship] === 'online').length;
 
 /* tiny pub/sub so open views redraw when data lands */
@@ -1099,7 +1108,7 @@ function renderTray() {
   const netCls = NET.authLost ? 'bad' : !NET.ok ? 'bad' : NET.lat > 800 ? 'warn' : 'ok';
   clear(t, mediaTray(),
     blocked ? h('button', { class: 'hb', title: `${blocked} desk(s) blocked on a kernel update`, onclick: e => otaPanel(e.currentTarget) }, icon('ota', 'warn'), h('span', { class: 'mono warn' }, blocked)) : null,
-    PALS.ok ? h('button', { class: 'hb', id: 'palbtn', title: 'Pals', onclick: e => palsPanel(e.currentTarget) }, icon('users'), pon ? h('span', { class: 'mono ok' }, pon) : null) : null,
+    PALS.ok ? h('button', { class: 'hb', id: 'palbtn', title: 'Pals', onclick: e => palsPanel(e.currentTarget) }, icon('users'), palsKnown() ? h('span', { class: 'mono ' + (pon ? 'ok' : 'dim') }, pon) : null) : null,
     h('button', { class: 'hb', id: 'netbtn', title: NET.authLost ? 'Session expired — log in again' : NET.ok ? `Ship reachable · ${NET.lat ?? '–'} ms` : 'Ship unreachable', onclick: e => netPanel(e.currentTarget) },
       h('span', { class: 'dot ' + netCls }), h('span', { class: 'mono dim ms' }, NET.authLost ? 'login' : NET.ok ? (NET.lat ?? '–') + 'ms' : 'offline')),
     h('button', { class: 'hb', id: 'bellbtn', title: p.dnd ? 'Notifications · do not disturb' : 'Notifications', onclick: e => notifPanel(e.currentTarget) },
@@ -2964,13 +2973,13 @@ async function boot() {
   focusWin(fw || (inMobile() ? null : topWin()));
   applyMode();
   if (!S.L.welcomed) welcome();
-  loadHark(); loadAllies(); loadPals();
+  loadHark(); loadAllies();
   // live: %hark and %docket push changes; polling below is the fallback
   CH.watch('hark', '/ui', onHark);
   CH.watch('docket', '/charges', debounce(loadDesks, 600));
   CH.start();
   on('live', renderTray); on('resync', loadHark);
-  on('pals', renderTray);
+  on('pals', renderTray); loadPals().then(checkPals);
   on('hark', () => { renderTasks(); if (inMobile()) renderMobile(); });
   on('desks', () => { loadAppWidgets(); renderTasks(); renderAppName(); redrawApps(); for (const w of WM.wins.values()) w.titleEl.textContent = winTitle(w); });
   on('hark', renderTray); on('vitals', renderTray);
@@ -2981,11 +2990,11 @@ async function boot() {
   setInterval(() => { if (CH.live) loadDesks(); }, 90000);
   setInterval(() => { if (!CH.live) loadHark(); }, 20000);
   setInterval(() => { if (CH.live) loadHark(); }, 120000);
-  setInterval(() => { if (!document.hidden && PALS.ok) checkPals(); }, 5 * 60e3);
+  setInterval(() => { if (!document.hidden) loadPals().then(checkPals); }, 5 * 60e3);
   setInterval(syncLayout, 15000);
   setInterval(needData, 60000);
   addEventListener('resize', debounce(() => { for (const w of WM.wins.values()) { w.loose = false; place(w); } applyMode(); }, 80));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVitals(); loadHark(); loadDesks(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadVitals(); loadHark(); loadDesks(); if (Date.now() - PALS.at > 5 * 60e3) loadPals().then(checkPals); } });
   addEventListener('beforeunload', e => { if ([...WM.wins.values()].some(w => w.dirty && w.dirty())) e.preventDefault(); });
   addEventListener('beforeunload', () => { persistWindows(); try { localStorage.setItem('vantage-layout', JSON.stringify(S.L)); } catch { } });
 }
