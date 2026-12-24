@@ -23,6 +23,7 @@ const M = {
   threads: {},     // convo key -> { thread: { n, source } }: unread replies, which the ship counts apart from the messages
   cites: {},       // quoted posts, by nest and id
   convos: {},      // convo key -> { posts: Map(id -> post), older, loaded }
+  out: {},         // convo key -> messages on their way: shown until the ship has them, or kept if they didn't go
   open: new Set(), // keys open in a window: kept fresh, marked read
 };
 const QUICK = ['👍', '❤️', '😂', '🔥', '👀', '🎉', '🙏', '😮'];
@@ -39,6 +40,7 @@ const KICON = { chat: '#', diary: '≡', heap: '▦', dm: '@', club: '⁂' };
 const dots = n => { const s = n.toString(); let o = ''; for (let i = s.length; i > 0; i -= 3) o = s.slice(Math.max(0, i - 3), i) + (o ? '.' + o : ''); return o; };
 const DA_UNIX = 170141184475152167957503069145530368000n;
 const daOf = ms => dots(DA_UNIX + (BigInt(ms) * (1n << 64n)) / 1000n);
+const uvOf = n => '0v' + n.toString(32).replace(/\B(?=(.{5})+$)/g, '.'); // @uv, dotted as the ship's parser wants it
 const unDot = s => BigInt(String(s).replace(/\./g, '') || '0');
 
 /* ---------- names ---------- */
@@ -247,13 +249,17 @@ async function bannerNew(keys) {
     if (post && post.author === our()) continue;
     const who = post ? nick(post.author) : '';
     const title = kindOf(k) === 'dm' ? who || convoTitle(k) : convoTitle(k);
-    const go = () => M.dmInvites.includes(k) ? openSys('messages') : openConvo(k); // an invite is answered from the list
-    const body = post ? (kindOf(k) === 'dm' ? '' : who + ': ') + plain(post.content).slice(0, 140) : M.dmInvites.includes(k) ? 'wants to message you' : 'New messages';
+    const go = () => invited(k) ? openSys('messages') : openConvo(k); // an invite is answered from the list
+    const body = post ? (kindOf(k) === 'dm' ? '' : who + ': ') + plain(post.content).slice(0, 140) : invited(k) ? 'wants to message you' : 'New messages';
     richToast('sys:messages', [h('b', null, title), ' ', body], go, null, 7000);
     sysNote(title, body, 'msg:' + k, null, go);
   }
 }
 const msgUnreadTotal = () => Object.entries(M.loud).reduce((a, [k, n]) => a + (isConvo(k) ? n : 0), 0);
+const inClub = k => ((M.clubs[k] || {}).team || []).includes(our()), clubAsks = () => Object.keys(M.clubs).filter(k => !inClub(k) && ((M.clubs[k] || {}).hive || []).includes(our()));
+const invited = k => M.dmInvites.includes(k) || (kindOf(k) === 'club' && !!M.clubs[k] && !inClub(k));
+const clubPoke = (id, delta) => CH.poke('chat', 'chat-club-action-2', { id, diff: { uid: '0v4', delta } });
+const answer = (k, yes) => kindOf(k) === 'club' ? clubPoke(k, { team: { ship: our(), ok: yes } }) : CH.poke('chat', 'chat-dm-rsvp', { ship: k, ok: yes });
 const isConvo = k => isChan(k) ? !!groupOf(k) : kindOf(k) === 'dm' ? M.dms.includes(k) || M.dmInvites.includes(k) : !!M.clubs[k];
 
 /* a post from either agent, in one shape */
@@ -303,7 +309,7 @@ async function loadConvo(k, older, quiet) { // quiet: only redraw if something's
     if (lo != null) for (const [id, p] of c.posts) if (p.sort >= lo && !(id in items)) c.posts.delete(id);
   }
   if (older) c.older = next; else if (!c.loaded || c.posts.size <= Object.keys(items).length) c.older = next;
-  c.loaded = true;
+  c.loaded = true; landed(k);
   meet([...new Set([...c.posts.values()].flatMap(p => [p.author, ...p.lastRepliers]))]);
   emit('msg:' + k);
   return true;
@@ -316,8 +322,10 @@ function chatPoke(k, id, delta) {
   if (kindOf(k) === 'dm') return CH.poke('chat', 'chat-dm-action-2', { ship: k, diff: { id, delta } });
   return CH.poke('chat', 'chat-club-action-2', { id: k, diff: { uid: '0v4', delta: { writ: { id, delta } } } });
 }
-async function sendPost(k, content, meta) {
-  const me = our(), sent = Date.now();
+let lastSent = 0;
+const sentNow = () => lastSent = Math.max(Date.now(), lastSent + 1); // two in the same instant would be one message
+async function sendPost(k, content, meta, sent = sentNow()) {
+  const me = our();
   if (isChan(k)) {
     const kind = '/' + kindOf(k);
     await chanPoke(k, { post: { add: { content, sent, kind, author: me, blob: null, meta: meta || null } } });
@@ -326,11 +334,28 @@ async function sendPost(k, content, meta) {
   }
   refreshSoon(k);
 }
-async function sendReply(k, parent, content) {
-  const me = our(), sent = Date.now();
+async function sendReply(k, parent, content, sent = sentNow()) {
+  const me = our();
   if (isChan(k)) await chanPoke(k, { post: { reply: { id: parent.id, action: { add: { content, author: me, sent, blob: null } } } } });
   else await chatPoke(k, parent.id, { reply: { id: `${me}/${daOf(sent)}`, meta: null, delta: { add: { 'reply-essay': { content, author: me, sent, blob: null }, time: null } } } });
   refreshSoon(k);
+}
+/* say it: on screen at once, faint until the ship has it. one at a time, so they land in order */
+const outQ = {};
+function say(k, content, parent) {
+  const sent = sentNow(), o = { key: 'out' + sent, out: true, author: our(), sent, content, parent: parent ? parent.key : null, to: parent && { id: parent.id }, reacts: {}, replies: [], replyCount: 0, lastRepliers: [] };
+  (M.out[k] = M.out[k] || []).push(o); sendOut(k, o);
+}
+function sendOut(k, o) {
+  o.err = false; emit('msg:' + k);
+  outQ[k] = (outQ[k] || Promise.resolve()).then(() => o.to ? sendReply(k, o.to, o.content, o.sent) : sendPost(k, o.content, null, o.sent)).catch(() => { o.err = true; emit('msg:' + k); });
+}
+function dropOut(k, o) { M.out[k] = (M.out[k] || []).filter(x => x !== o); emit('msg:' + k); }
+const outFor = (k, pk = null) => (M.out[k] || []).filter(o => o.parent === pk);
+function landed(k) { // the ship has them: they're in the conversation now
+  const c = M.convos[k], os = M.out[k]; if (!c || !os || !os.length) return;
+  const got = new Set(); for (const p of c.posts.values()) for (const x of [p, ...p.replies]) if (x.author === our()) got.add(x.sent);
+  M.out[k] = os.filter(o => !got.has(o.sent));
 }
 async function react(k, p, emoji, parent) {
   const me = our(), mine = p.reacts[me] === emoji;
@@ -419,6 +444,7 @@ function onMsgFact(j) {
 }
 CH.watch('channels', '/v4', onMsgFact);
 CH.watch('chat', '/v4', onMsgFact);
+CH.watch('chat', '/v1/clubs', listsSoon); // who's in a group DM, and its name: Tlon 12.2 leaves these out of /v4
 CH.watch('activity', '/v4', activitySoon); // new events come only here; /v4/unreads carries just reads
 CH.watch('groups', '/v3/groups', listsSoon);
 CH.watch('contacts', '/v1/news', onPeople);
@@ -435,7 +461,7 @@ function inlines(xs, out = []) {
     else if (x['inline-code'] != null) out.push(h('code', null, x['inline-code']));
     else if (x.code != null) out.push(h('pre', { class: 'mcode' }, x.code));
     else if (x.blockquote) out.push(h('blockquote', null, inlines(x.blockquote)));
-    else if (x.ship) out.push(h('span', { class: 'mention', title: x.ship, onclick: e => { e.stopPropagation(); profile(x.ship, e.currentTarget); } }, nick(x.ship)));
+    else if (x.ship) out.push(h('span', { class: 'mention' + (x.ship === our() ? ' me' : ''), title: x.ship, onclick: e => { e.stopPropagation(); profile(x.ship, e.currentTarget); } }, nick(x.ship)));
     else if (x.sect !== undefined) out.push(h('span', { class: 'mention' }, '@' + (x.sect || 'all')));
     else if (x.tag) out.push(h('span', { class: 'tag' }, '#' + x.tag));
     else if (x.link) out.push(h('a', { href: x.link.href, target: '_blank', rel: 'noopener noreferrer' }, x.link.content || x.link.href));
@@ -528,7 +554,16 @@ function listing(l) {
 }
 function mimg(src, alt) {
   if (!/^https?:\/\//.test(src || '')) return h('span');
-  return h('a', { href: src, target: '_blank', rel: 'noopener noreferrer', class: 'mimg' }, h('img', { src, alt: alt || '', loading: 'lazy', referrerpolicy: 'no-referrer' }));
+  return h('a', { href: src, target: '_blank', rel: 'noopener noreferrer', class: 'mimg', onclick: e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); lookAt(src, alt); } }, h('img', { src, alt: alt || '', loading: 'lazy', referrerpolicy: 'no-referrer' }));
+}
+/* a picture, over everything. arrows go through the others beside it */
+function lookAt(src, alt) {
+  const all = [...new Set($$('.mimg').map(a => a.href))]; let at = Math.max(0, all.indexOf(new URL(src, location.href).href));
+  const img = h('img', { src, alt: alt || '', referrerpolicy: 'no-referrer' }), out = h('a', { class: 'wb', href: src, target: '_blank', rel: 'noopener noreferrer', title: 'Open in a new tab' }, icon('pop')), was = document.activeElement;
+  const shut = () => { el.remove(); if (was && was.isConnected) was.focus(); }, go = d => { if (all.length < 2) return; at = (at + d + all.length) % all.length; img.src = out.href = all[at]; };
+  const el = h('div', { class: 'mlook', tabindex: '-1', role: 'dialog', 'aria-label': 'Picture', onclick: e => { if (!e.target.closest('a, button')) shut(); },
+    onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') shut(); else if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1); } }, img, h('div', { class: 'mlb' }, out, h('button', { class: 'wb', title: 'Close', onclick: shut }, icon('x'))));
+  document.body.append(el); el.focus();
 }
 function linkCard(l) {
   const m = l.meta || {};
@@ -659,7 +694,7 @@ function shareSheet(w, m) {
   const title = str(m.title, 200), by = str(m.by, 200), art = /^https?:\/\//.test(m.art) ? m.art : '', url = location.origin + path, a = appInfo(w.desk);
   const say = h('input', { class: 'inp', placeholder: 'Add a message', maxlength: 1000 }), find = h('input', { class: 'inp', placeholder: 'Send to', spellcheck: 'false', autocapitalize: 'off' }), list = h('div', { class: 'shl' });
   const talks = () => [...new Set([...Object.keys(M.heads), ...M.dms, ...Object.keys(M.clubs), ...Object.keys(M.groups).flatMap(g => Object.keys(M.groups[g].channels || {}))])]
-    .filter(k => ['dm', 'club', 'chat'].includes(kindOf(k)) && isConvo(k) && !M.dmInvites.includes(k)).sort((x, y) => ((M.heads[y] || {}).recency || 0) - ((M.heads[x] || {}).recency || 0));
+    .filter(k => ['dm', 'club', 'chat'].includes(kindOf(k)) && isConvo(k) && !invited(k)).sort((x, y) => ((M.heads[y] || {}).recency || 0) - ((M.heads[x] || {}).recency || 0));
   const where = k => isChan(k) ? ((M.groups[groupOf(k)] || {}).meta || {}).title || '' : kindOf(k) === 'dm' && nick(k) !== shortShip(k) ? shortShip(k) : '';
   let busy = false;
   const send = async k => {
@@ -749,16 +784,20 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   const only = h('button', { class: 'wb munr', onclick: () => { st.unread = !st.unread; st.folded.clear(); localStorage.setItem('vantage-msg-unread', st.unread ? '1' : ''); onlyState(); drawSide(); sideList.scrollTop = 0; } }, icon('unread'));
   const onlyState = () => { only.title = st.unread ? 'Show everything' : 'Show unread only'; only.classList.toggle('on', st.unread); only.setAttribute('aria-pressed', st.unread); };
   onlyState();
+  filt.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && st.q) { const r = $('.mrow:not(.inv)', sideList); if (r) { r.click(); filt.value = st.q = ''; drawSide(); } }
+    else if (e.key === 'Escape' && filt.value) { e.stopPropagation(); filt.value = st.q = ''; drawSide(); }
+  });
   const sideHead = h('div', { class: 'msh' }, filt, only,
     h('button', { class: 'wb', title: 'New message', onclick: e => newMenu(e.currentTarget) }, icon('plus')));
   const sideList = h('div', { class: 'msl' });
   add(side, sideHead, sideList);
-  const preview = k => { const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() ? 'You: ' : '') + plain(p.content) : ''; };
+  const preview = k => { const d = k !== st.key && draftOf(k); if (d) return h('span', { class: 'mdr' }, 'Draft: ' + d.slice(0, 80)); const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() && p.kind !== '/chat/notice' ? 'You: ' : '') + plain(p.content) : ''; };
   const row = (k, label) => {
     const u = M.unread[k] || 0, kd = kindOf(k);
-    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); levelMenu(k, e.clientX, e.clientY, true); } },
+    return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); convoMenu(k, e.clientX, e.clientY); } },
       kd === 'dm' ? avatar(k, 'sm') : h('span', { class: 'kic' }, KICON[kd]),
-      h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, label || convoTitle(k)), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
+      h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, label || convoTitle(k), !isChan(k) && rec(k) ? h('span', { class: 'mago' }, ago(rec(k)).replace(/^\d+s$/, 'now')) : null), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
       levelOf(k) === 'hush' ? icon('belloff', 'mq') : null,
       u ? h('span', { class: 'mcount' + (M.loud[k] ? '' : ' q') }, u > 99 ? '99+' : u) : null);
   };
@@ -773,22 +812,23 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     if (!M.ready) return clear(sideList, h('div', { class: 'empty' }, 'Loading'));
     const out = [];
     // invites first
-    const inv = M.dmInvites.filter(s => match(s));
+    const inv = [...M.dmInvites, ...clubAsks()].filter(s => match(s));
     const ginv = Object.entries(M.groupInvites || {}).filter(([f, x]) => x && (x.invites || []).length && !M.groups[f]);
+    const rsvp = (k, yes) => async e => { const bs = $$('button', e.currentTarget.parentNode); bs.forEach(b => b.disabled = true); try { await answer(k, yes); await msgLoad(); if (yes) select(k); } catch { toast('Not answered', 'bad'); bs.forEach(b => b.disabled = false); } };
     if (inv.length || ginv.length) {
       out.push(h('div', { class: 'msec lbl' }, 'Invites'));
-      for (const s of inv) out.push(h('div', { class: 'mrow inv' }, avatar(s, 'sm'), h('div', { class: 'grow ml' }, nick(s), h('span', { class: 'faint' }, ' wants to DM')),
-        h('button', { class: 'btn', onclick: async () => { await CH.poke('chat', 'chat-dm-rsvp', { ship: s, ok: true }).catch(() => toast('Failed', 'bad')); setTimeout(msgLoad, 800); } }, 'Accept'),
-        h('button', { class: 'btn', onclick: async () => { await CH.poke('chat', 'chat-dm-rsvp', { ship: s, ok: false }).catch(() => { }); setTimeout(msgLoad, 800); } }, icon('x'))));
+      for (const s of inv) { const club = kindOf(s) === 'club';
+        out.push(h('div', { class: 'mrow inv' }, club ? h('span', { class: 'kic' }, KICON.club) : avatar(s, 'sm'), h('div', { class: 'grow ml', title: convoTitle(s) }, convoTitle(s), h('div', { class: 'mp' }, club ? 'group DM' : 'wants to message you')),
+          h('button', { class: 'btn', onclick: rsvp(s, true) }, 'Accept'), h('button', { class: 'btn', title: 'Decline', onclick: rsvp(s, false) }, icon('x')))); }
       for (const [f, x] of ginv) {
         const meta = (x.preview && x.preview.meta) || {};
         out.push(h('div', { class: 'mrow inv' }, h('span', { class: 'kic' }, '◆'), h('div', { class: 'grow ml' }, meta.title || f, h('div', { class: 'mp' }, 'group invite')),
           h('button', { class: 'btn', onclick: () => joinGroup(f) }, 'Join'),
-          h('button', { class: 'btn', onclick: async () => { await CH.poke('groups', 'invite-decline', f).catch(() => { }); setTimeout(msgLoad, 800); } }, icon('x'))));
+          h('button', { class: 'btn', title: 'Decline', onclick: async () => { try { await CH.poke('groups', 'invite-decline', f); } catch { toast('Not declined', 'bad'); } setTimeout(msgLoad, 800); } }, icon('x'))));
       }
     }
     // direct
-    const direct = [...M.dms, ...Object.keys(M.clubs)].filter(k => match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
+    const direct = [...M.dms, ...Object.keys(M.clubs).filter(inClub)].filter(k => match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
     if (direct.length || !st.unread) out.push(secHead('dm', 'Direct', direct.reduce((a, k) => a + (M.unread[k] || 0), 0)));
     if (!folds().has('dm')) direct.forEach(k => out.push(row(k)));
     // groups, most recent first
@@ -796,11 +836,12 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     for (const [f, g] of gs) {
       const order = (g['section-order'] || []).flatMap(s => (g.sections && g.sections[s] && g.sections[s].order) || []);
       const chans = [...new Set([...order, ...Object.keys(g.channels || {})])].filter(n => g.channels[n] && shown(n) && (match(n, (g.meta && g.meta.title) || '')));
-      if (!chans.length) continue;
+      if (!chans.length && (st.unread || st.q || Object.keys(g.channels || {}).length)) continue; // one with no channels can still be managed or left
       const un = chans.reduce((a, n) => a + (M.unread[n] || 0), 0);
       out.push(secHead(f, (g.meta && g.meta.title) || f, un, g));
       if (!folds().has(f) || st.q) chans.forEach(n => out.push(row(n)));
     }
+    if (/^~[a-z-]{3,}$/.test(st.q) && isShip(st.q) && !M.dms.includes(st.q)) out.push(h('div', { class: 'mrow', onclick: () => { filt.value = st.q = ''; select(st.qs, true); } }, avatar(st.qs = st.q, 'sm'), h('div', { class: 'grow ml' }, 'Message ' + st.q)));
     if (st.unread && !st.q && !Object.keys(M.unread).some(k => M.unread[k] && isConvo(k))) out.push(h('div', { class: 'empty' }, 'All caught up'));
     else if (out.length <= 1 && !direct.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
     // facts come in all the time: leave the list alone unless it really changed
@@ -826,30 +867,80 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
       { label: 'Alerts…', icon: 'bell', on: () => levelMenu('group:' + f, x, y) },
       { label: 'Copy group ID', icon: 'copy', on: () => navigator.clipboard.writeText(f).then(() => toast('Copied', 'ok')) },
       S.byDesk.groups ? { label: 'Open in Tlon', icon: 'pop', on: () => openApp('groups', { url: `/apps/groups/groups/${f}` }) } : null,
-      '-', { label: 'Leave group', icon: 'x', danger: true, on: async () => { if (await confirmAct(`Leave ${(g.meta && g.meta.title) || f}?`)) { await CH.poke('groups', 'group-leave', f).catch(() => toast('Failed', 'bad')); setTimeout(msgLoad, 1500); } } }]);
+      '-', { label: 'Leave group', icon: 'x', danger: true, on: async () => { if (await confirmAct(`Leave ${(g.meta && g.meta.title) || f}?`)) { try { await CH.poke('groups', 'group-leave', f); if (st.key && g.channels && g.channels[st.key]) unselect(); setTimeout(msgLoad, 1500); } catch { toast('Not left', 'bad'); } } } }]);
   }
   function newMenu(btn) {
     const r = btn.getBoundingClientRect();
     menu(r.left, r.bottom + 2, [
-      { label: 'Direct message', icon: 'msg', on: () => askShip('Message which ship?', s => select(s, true)) },
-      { label: 'Group DM', icon: 'users', on: () => askShip('Ships, separated by spaces', async ss => {
-        const ships = ss.split(/[\s,]+/).filter(x => /^~[a-z-]+$/.test(x));
-        const id = '0v' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(32)).join('').slice(0, 13);
-        try { await CH.poke('chat', 'chat-club-create', { id, hive: ships }); await msgLoad(); select(id); } catch { toast('Could not create', 'bad'); }
-      }, true) },
+      { label: 'New message', icon: 'msg', on: () => pickPeople('To', 'Start', startWith) },
       '-',
-      { label: 'Join a group', icon: 'plus', on: () => askShip('Group ID (~host/name)', f => joinGroup(f), true) },
+      { label: 'Join a group', icon: 'plus', on: () => askShip('Group ID (~host/name) or link', f => joinGroup(f)) },
       { label: 'Create a group', icon: 'layers', on: createGroup },
     ]);
   }
-  function askShip(label, go, free) {
-    const inp = h('input', { class: 'inp grow', placeholder: free ? '' : '~sampel-palnet', spellcheck: 'false' });
+  function askShip(label, go) {
+    const inp = h('input', { class: 'inp grow', spellcheck: 'false', autocapitalize: 'off' });
     const el = h('div', { class: 'pop', style: { width: '320px' } }, h('div', { class: 'pad' }, h('div', { class: 'lbl', style: { marginBottom: '6px' } }, label),
       h('div', { class: 'row' }, inp, h('button', { class: 'btn pri', onclick: done }, 'Go'))));
-    function done() { const v = inp.value.trim(); if (!v) return; if (!free && !/^~[a-z-]{3,}$/.test(v)) return toast('Not a ship', 'bad'); closePop(); go(v); }
+    function done() { const v = inp.value.trim(); if (!v) return; closePop(); go(v); }
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') done(); });
-    const r = sideHead.getBoundingClientRect();
-    openPop(el, r.left + 8, r.bottom + 4); inp.focus();
+    openHere(el); inp.focus();
+  }
+  const openHere = el => { const r = (st.narrow && pane.classList.contains('in') ? main : pane).getBoundingClientRect(); openPop(el, r.left + 8, r.top + 48); };
+  /* choose people by name or ship. one is a DM, more are a group DM */
+  function pickPeople(label, act, go, not = []) {
+    const got = []; let hits = [], at = 0;
+    const inp = h('input', { class: 'inp', placeholder: 'Name or ~ship', spellcheck: 'false', autocapitalize: 'off' }), chips = h('div', { class: 'ppc' }), list = h('div', { class: 'ppl' }), ok = h('button', { class: 'btn pri', onclick: () => done() }, act);
+    const known = [...new Set([...M.dms, ...PALS.list.filter(p => !p.theirs).map(p => p.ship), ...Object.keys(M.contacts).filter(s => M.contacts[s].nickname)])].filter(s => s !== our() && !not.includes(s));
+    const take = s => { if (!got.includes(s)) got.push(s); inp.value = ''; at = 0; draw(); inp.focus(); };
+    const draw = () => {
+      const q = inp.value.trim().toLowerCase(), sq = q.replace(/^~/, ''), typed = q && isShip('~' + sq) ? '~' + sq : null;
+      hits = known.filter(s => !got.includes(s) && (!q || nick(s).toLowerCase().includes(q) || s.slice(1).startsWith(sq))).slice(0, 7);
+      if (typed && !hits.includes(typed) && !got.includes(typed) && !not.includes(typed) && typed !== our()) hits = [typed, ...hits.slice(0, 6)];
+      at = Math.min(at, Math.max(0, hits.length - 1)); ok.disabled = !got.length && !typed;
+      clear(chips, got.map(s => h('button', { class: 'ppx', title: 'Remove', onclick: () => { got.splice(got.indexOf(s), 1); draw(); inp.focus(); } }, nick(s), icon('x')))); chips.hidden = !got.length;
+      clear(list, hits.length ? hits.map((s, i) => h('button', { class: 'mpk' + (i === at && q ? ' on' : ''), onclick: () => take(s) }, avatar(s, 'sm'), h('span', { class: 'ell' }, nick(s)), (M.contacts[s] || {}).nickname ? h('span', { class: 'faint mono ell' }, shortShip(s)) : null)) : h('div', { class: 'empty' }, q ? 'No one by that name' : 'Type a ship'));
+    };
+    const done = () => { const q = inp.value.trim().toLowerCase().replace(/^~?/, '~'); if (isShip(q) && q !== our() && !got.includes(q) && !not.includes(q)) got.push(q); if (!got.length) return; closePop(); go(got); };
+    inp.addEventListener('input', () => { at = 0; draw(); });
+    inp.addEventListener('keydown', e => {
+      const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (d && hits.length) { e.preventDefault(); at = (at + d + hits.length) % hits.length; draw(); }
+      else if (e.key === 'Enter') { e.preventDefault(); inp.value.trim() && hits[at] ? take(hits[at]) : done(); }
+      else if (e.key === 'Backspace' && !inp.value && got.length) { got.pop(); draw(); }
+    });
+    draw(); openHere(h('div', { class: 'pop ppk' }, h('div', { class: 'lbl' }, label), chips, h('div', { class: 'row' }, inp, ok), list)); inp.focus();
+  }
+  async function startWith(ss) {
+    if (ss.length === 1) return select(ss[0], true);
+    const id = uvOf(crypto.getRandomValues(new Uint8Array(15)).reduce((a, b) => a * 256n + BigInt(b), 1n));
+    try { await CH.poke('chat', 'chat-club-create', { id, hive: ss }); await msgLoad(); select(id); } catch { toast('Could not create', 'bad'); }
+  }
+  function rename(k) {
+    const c = M.clubs[k], inp = h('input', { class: 'inp grow', value: (c.meta && c.meta.title) || '', placeholder: 'Name', maxlength: 80 });
+    const go = async () => { closePop(); try { await clubPoke(k, { meta: { description: '', image: '', cover: '', ...c.meta, title: inp.value.trim() } }); await msgLoad(); if (st.key === k) drawMain(); } catch { toast('Not renamed', 'bad'); } };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    openHere(h('div', { class: 'pop ppk' }, h('div', { class: 'lbl' }, 'Name of this group DM'), h('div', { class: 'row' }, inp, h('button', { class: 'btn pri', onclick: go }, 'Save')))); inp.select();
+  }
+  async function leave(k) {
+    const club = kindOf(k) === 'club';
+    if (!await confirmAct(club ? `Leave ${convoTitle(k)}?` : `Remove your conversation with ${nick(k)}? The messages go from this ship; theirs stay.`)) return;
+    try { await answer(k, false); M.dms = M.dms.filter(x => x !== k); delete M.clubs[k]; delete M.convos[k]; delete M.heads[k]; keepDraft(k, ''); if (st.key === k) unselect(); setTimeout(msgLoad, 800); } catch { toast(club ? 'Not left' : 'Not removed', 'bad'); }
+  }
+  function unselect() { if (held) shows(held, false, w.widget); held = null; st.key = null; st.thread = null; w.opts = {}; frame = null; watchKey(); pane.classList.remove('in'); drawSide(); drawMain(); drawPeople(); }
+  function convoMenu(k, x, y) {
+    const kd = kindOf(k), f = isChan(k) && groupOf(k), c = M.clubs[k];
+    menu(x, y, [
+      M.unread[k] ? { label: 'Mark all read', icon: 'check', on: () => markAllRead(k) } : null,
+      { label: 'Alerts…', icon: 'bell', on: () => levelMenu(k, x, y) },
+      k === st.key ? { label: 'Refresh', icon: 'refresh', on: () => loadConvo(k) } : null,
+      kd === 'dm' && k !== our() ? { label: 'Their apps', icon: 'store', on: () => openSys('center', { tab: 'get', ship: k }) } : null,
+      kd === 'club' ? { label: 'Add people…', icon: 'plus', on: () => pickPeople('Add to ' + convoTitle(k), 'Add', async ss => { try { for (const s of ss) await clubPoke(k, { hive: { by: our(), for: s, add: true } }); toast('Invited', 'ok'); setTimeout(msgLoad, 600); } catch { toast('Not invited', 'bad'); } }, [...(c.team || []), ...(c.hive || [])]) } : null,
+      kd === 'club' ? { label: 'Rename…', icon: 'file', on: () => rename(k) } : null,
+      f && canRun(f) && !solo ? { label: 'Manage channel', icon: 'gear', on: () => manage(f, k) } : null,
+      f && M.groups[f] && !solo ? { label: 'Group…', icon: 'layers', on: () => groupMenu(f, M.groups[f], x, y) } : null,
+      kd === 'dm' && M.dms.includes(k) || kd === 'club' ? '-' : null,
+      kd === 'dm' && M.dms.includes(k) ? { label: 'Remove', icon: 'x', danger: true, on: () => leave(k) } : kd === 'club' ? { label: 'Leave', icon: 'x', danger: true, on: () => leave(k) } : null]);
   }
 
   /* main */
@@ -894,24 +985,25 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     const el = $('.mth', main), n = threadsLeft(st.key || ''); if (!el || el._n === n) return; el._n = n;
     clear(el, n ? h('button', { class: 'btn', title: 'Open the thread', onclick: nextThread }, n + ' new ' + (n === 1 ? 'reply' : 'replies')) : null);
   }
+  // renamed, someone joined: the header says so without waiting for a message
+  const headSig = k => convoTitle(k) + '|' + (kindOf(k) === 'club' ? ((M.clubs[k] || {}).team || []).length : '');
   function drawMain() {
-    const my = ++drawId;
+    const my = ++drawId; typed = document.activeElement;
     const k = st.key;
     if (!k) return clear(main, M.ready ? h('div', { class: 'empty', style: { margin: 'auto' } }, 'Pick a conversation') : busy());
     const kd = kindOf(k), c = M.convos[k];
-    const g = isChan(k) && M.groups[groupOf(k)];
+    const g = isChan(k) && M.groups[groupOf(k)]; st.head = headSig(k);
     const head = h('div', { class: 'mhead' },
       solo ? null : h('button', { class: 'wb sidebtn' + (st.wide ? ' acc' : ''), title: st.wide ? 'Show the list' : 'Hide the list', onclick: toggleSide }, icon('side')),
       solo ? null : h('button', { class: 'wb back', title: 'Back', onclick: () => pane.classList.remove('in') }, '‹'),
       kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
-      h('div', { class: 'grow' }, h('div', { class: 'mtitle' }, convoTitle(k)),
-        h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k) || (k === VCHAT.nest ? VCHAT.group : k.split('/')[1])) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
+      h('div', { class: 'grow mhn' }, h('div', { class: 'mtitle' }, convoTitle(k)),
+        h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? plural(((M.clubs[k] || {}).team || []).length, 'member') : ((g && g.meta && g.meta.title) || groupOf(k) || (k === VCHAT.nest ? VCHAT.group : k.split('/')[1])) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
       h('span', { class: 'mth' }),
       h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
-      !solo && isChan(k) && canRun(groupOf(k)) ? h('button', { class: 'wb', title: 'Manage channel', onclick: () => manage(groupOf(k), k) }, icon('gear')) : null,
-      kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
-      h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')),
-      readersOf(k) ? h('button', { class: 'wb pplbtn', title: 'Who can read this', onclick: togglePeople }, icon('users')) : null);
+      !solo && isChan(k) && canRun(groupOf(k)) ? h('button', { class: 'wb mgear', title: 'Manage channel', onclick: () => manage(groupOf(k), k) }, icon('gear')) : null,
+      readersOf(k) ? h('button', { class: 'wb pplbtn', title: 'Who can read this', onclick: togglePeople }, icon('users')) : null,
+      h('button', { class: 'wb mmore', title: 'More', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); convoMenu(k, r.right - 190, r.bottom + 2); } }, icon('dots')));
     // a channel we aren't in: nothing to read or write yet
     if (c && c.loaded && c.out) { frame = null; clear(main, head, joinCard(k)); return drawPeople(); }
     const body = h('div', { class: 'mbody' }), talk = kd === 'chat' || kd === 'dm' || kd === 'club';
@@ -934,19 +1026,20 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   }
   function chatList(body, k, c) {
     const list = h('div', { class: 'mlist' });
-    const ps = sorted(c);
+    const ps = [...sorted(c), ...outFor(k)];
     if (c.older) list.append(h('button', { class: 'btn older', onclick: older }, 'Load older'));
     if (!ps.length) list.append(h('div', { class: 'empty' }, 'No messages yet. Say hi.'));
     let prev = null, day = '', line = null, left = st.mark && !st.mark.t ? st.mark.n : 0;
-    const others = ps.filter(p => p.author !== our()), first = !st.mark ? null : st.mark.t ? others.find(p => p.sort >= st.mark.t) : others[Math.max(0, others.length - left)];
+    const others = ps.filter(p => p.author !== our() && !p.out), first = !st.mark ? null : st.mark.t ? others.find(p => p.sort >= st.mark.t) : others[Math.max(0, others.length - left)];
     for (const p of ps) {
       const d = new Date(p.sent).toDateString();
       if (d !== day) { day = d; list.append(h('div', { class: 'mday' }, h('span', null, new Date(p.sent).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: new Date(p.sent).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined })))); prev = null; }
       if (p === first) { list.append(line = h('div', { class: 'mday mnew' }, h('span', null, 'New'))); prev = null; }
-      const cont = prev && prev.author === p.author && p.sent - prev.sent < 5 * 60e3;
+      const cont = prev && !isNote(prev) && !isNote(p) && prev.author === p.author && p.sent - prev.sent < 5 * 60e3;
       list.append(msgEl(k, p, cont));
       prev = p;
     }
+    const real = ps.filter(p => !p.out); // what's on its way has no place in the order yet
     if (!placed && c.loaded && line) st.seen = ps[ps.indexOf(first) - 1] ? ps[ps.indexOf(first) - 1].sort : 0n;
     const at = scroller ? scroller._at || 0 : 0; // a redraw keeps your place
     body.append(list);
@@ -954,7 +1047,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     const settle = () => {
       if (body !== scroller) return;
       stick = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
-      if (stick && ps.length) st.seen = ps[ps.length - 1].sort;
+      if (stick && real.length) st.seen = real[real.length - 1].sort;
       drawJump(c);
     };
     requestAnimationFrame(() => {
@@ -997,30 +1090,46 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     }
     if (M.jump === j) { M.jump = null; toast('That post is too far back', 'bad'); }
   }
+  function outEl(k, p, cont) {
+    return h('div', { class: 'm mine out' + (cont ? ' cont' : '') + (p.err ? ' err' : ''), 'data-id': p.key },
+      cont ? h('span', { class: 'mtime-s' }) : face(p.author),
+      h('div', { class: 'mbd' }, cont ? null : h('div', { class: 'mwho' }, h('span', { class: 'mname' }, nick(p.author)), h('span', { class: 'mtime' }, fmtT(p.sent))), story(p.content),
+        p.err ? h('div', { class: 'mfail' }, 'Not sent', h('button', { onclick: () => sendOut(k, p) }, 'Try again'), h('button', { onclick: () => dropOut(k, p) }, 'Discard')) : null));
+  }
+  function quote(k, p, parent) {
+    const to = composerFor(k, st.thread ? parent || M.convos[k].posts.get(st.thread) : null);
+    if (isChan(k)) to.addBlock({ block: { cite: { chan: { nest: k, where: `/msg/${parent ? parent.id + '/' : ''}${p.id}` } } } }, nick(p.author) + ': ' + plain(p.content).slice(0, 40));
+    else to.addText(plain(p.content).slice(0, 300).split('\n').map(l => '> ' + l).join('\n') + '\n');
+  }
   function msgEl(k, p, cont, parent) {
     const me = our();
+    if (p.out) return outEl(k, p, cont);
+    if (isNote(p)) return h('div', { class: 'mnote', 'data-id': p.key, title: new Date(p.sent).toLocaleString() }, plain(p.content));
     const el = h('div', { class: 'm' + (cont ? ' cont' : '') + (p.author === me ? ' mine' : ''), 'data-id': p.key,
       onclick: e => { // no hover on touch: tap a message for its actions
         if (!TOUCH.matches || e.target.closest('a, button, .mname, .mention, .mav, .cite')) return;
-        const was = el.classList.contains('act'); $$('.m.act', pane).forEach(x => x.classList.remove('act')); el.classList.toggle('act', !was);
+        const was = el.classList.contains('tap'); $$('.m.tap', pane).forEach(x => x.classList.remove('tap')); el.classList.toggle('tap', !was);
       } },
       cont ? h('span', { class: 'mtime-s', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent)) : face(p.author),
       h('div', { class: 'mbd' },
         cont ? null : h('div', { class: 'mwho' }, h('span', { class: 'mname', title: p.author, onclick: e => profile(p.author, e.currentTarget) }, nick(p.author)), h('span', { class: 'mtime', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent)), p.edited ? h('span', { class: 'mtime' }, 'edited') : null),
         story(p.content),
+        cont && p.edited ? h('span', { class: 'mtime' }, 'edited') : null,
         reactsEl(k, p, parent),
         !parent && p.replyCount ? h('button', { class: 'mreplies' + (((M.threads || {})[k] || {})[threadId(k, p)] ? ' n' : ''), 'data-t': threadId(k, p), onclick: () => openThread(p) }, h('span', { class: 'rav' }, p.lastRepliers.slice(0, 3).map(s => avatar(s, 'xs'))), `${p.replyCount} ${p.replyCount === 1 ? 'reply' : 'replies'}`) : null),
       h('div', { class: 'macts' },
-        h('button', { class: 'wb', title: 'React', onclick: e => emojiPick(e.currentTarget, em => react(k, p, em, parent)) }, '☺'),
+        h('button', { class: 'wb', title: 'React', onclick: e => emojiPick(e.currentTarget, em => react(k, p, em, parent).catch(() => toast('Not added', 'bad'))) }, '☺'),
         !parent ? h('button', { class: 'wb', title: 'Reply in thread', onclick: () => openThread(p) }, icon('msg')) : null,
         h('button', { class: 'wb', title: 'More', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left - 140, r.bottom, [
-          { label: 'Copy text', icon: 'copy', on: () => navigator.clipboard.writeText(plain(p.content)) },
+          !isChan(k) || kindOf(k) === 'chat' ? { label: 'Quote', icon: 'msg', on: () => quote(k, p, parent) } : null,
+          { label: 'Copy text', icon: 'copy', on: () => navigator.clipboard.writeText((toText(p.content) || {}).text || plain(p.content)).then(() => toast('Copied', 'ok'), () => toast('Not copied', 'bad')) },
           p.author !== me ? { label: 'Message ' + nick(p.author), icon: 'msg', on: () => select(p.author, true) } : null,
           canEdit(k, p) ? { label: 'Edit', icon: 'file', on: () => composerFor(k, parent || (st.thread === p.key && !parent && el.closest('.mthread') ? p : null)).edit(p, parent) } : null,
           p.author === me || canRun(groupOf(k)) ? '-' : null,
           p.author === me || canRun(groupOf(k)) ? { label: 'Delete', icon: 'x', danger: true, on: async () => { if (await confirmAct(p.author === me ? 'Delete this message?' : `Delete this message from ${nick(p.author)} for everyone?`)) delPost(k, p, parent).catch(() => toast('Delete failed', 'bad')); } } : null]); } }, icon('dots'))));
     return el;
   }
+  const isNote = p => p.kind === '/chat/notice';
   const face = s => { const a = avatar(s); a.classList.add('go'); a.onclick = e => profile(s, e.currentTarget); return a; };
   const canEdit = (k, p) => p.author === our() && isChan(k) && !!toText(p.content);
   function reactsEl(k, p, parent) {
@@ -1038,13 +1147,14 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
 
   /* composer */
   function composerFor(k, parent) { const id = k + (parent ? ':' + parent.id : ''); return comps[id] || (comps[id] = composer(k, parent)); }
+  const hold = () => { if (stick && scroller) scroller.scrollTop = scroller.scrollHeight; }; // the newest stays in view when the room for it changes
   function composer(k, parent) {
-    const ta = h('textarea', { class: 'mcomp', rows: 1, placeholder: parent ? 'Reply' : 'Message ' + convoTitle(k), spellcheck: 'true' });
-    const draftKey = 'vantage-draft:' + k + (parent ? ':' + parent.id : '');
-    ta.value = sessionStorage.getItem(draftKey) || '';
+    const ta = h('textarea', { class: 'mcomp', rows: 1, placeholder: parent ? (kindOf(k) === 'diary' || kindOf(k) === 'heap' ? 'Comment' : 'Reply') : 'Message ' + convoTitle(k), spellcheck: 'true' });
+    const dk = k + (parent ? ':' + parent.id : ''), draftKey = 'vantage-draft:' + dk;
+    ta.value = localStorage.getItem(draftKey) || '';
     let sending = false, atts = [], editing = null, picks = [], pick = 0, from = 0;
     const strip = h('div', { class: 'matts' }), list = h('div', { class: 'mpick' }), btn = h('button', { class: 'btn pri', onclick: () => send(), title: 'Send (Enter) · newline (Shift+Enter)' }, 'Send');
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight) + 'px'; };
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px'; ta.style.overflowY = ta.scrollHeight > 158 ? 'auto' : 'hidden'; hold(); };
     const busyUp = () => atts.some(a => a.p !== undefined && !a.block && !a.err);
     const drawAtts = () => {
       clear(strip, editing ? h('div', { class: 'medit' }, icon('file'), h('span', { class: 'grow' }, 'Editing'), h('button', { class: 'wb', title: 'Cancel (Esc)', onclick: stopEdit }, icon('x'))) : null,
@@ -1077,16 +1187,14 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
       const good = atts.filter(a => a.block), blk = pre => good.filter(a => !!a.pre === pre).map(a => ({ block: a.block }));
       if (!t && !good.length) return;
       const content = [...blk(true), ...(t ? toStory(t) : []), ...blk(false)];
-      sending = true; ta.disabled = true; drawAtts();
-      try {
-        if (editing) { const e = editing; await editPost(k, e.p, e.par, content); stopEdit(); }
-        else {
-          if (parent) await sendReply(k, parent, content); else await sendPost(k, content);
-          ta.value = ''; atts = []; sessionStorage.removeItem(draftKey);
-          if (!parent) { stick = true; st.mark = null; }
-        }
-      } catch { toast(editing ? 'Not changed' : 'Not sent', 'bad'); }
-      sending = false; ta.disabled = false; drawAtts(); ta.focus(); grow();
+      if (!editing) { // goes up at once; if it doesn't get there it says so, and can be sent again
+        ta.value = ''; atts = []; keepDraft(dk, ''); hidePicks(); drawAtts(); grow();
+        if (!parent) { stick = true; st.mark = null; }
+        say(k, content, parent); ta.focus(); return;
+      }
+      sending = true; drawAtts();
+      try { const e = editing; await editPost(k, e.p, e.par, content); stopEdit(); } catch { toast('Not changed', 'bad'); }
+      sending = false; drawAtts(); ta.focus(); grow();
     };
     /* @mentions: a list above the box while you type a name */
     function hidePicks() { if (picks.length) { picks = []; clear(list); } }
@@ -1103,9 +1211,9 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     function take(s) {
       const end = ta.selectionStart, rest = ta.value.slice(end), put = s + (/^\s/.test(rest) ? '' : ' ');
       ta.value = ta.value.slice(0, from) + put + rest; const at = from + put.length;
-      hidePicks(); ta.focus(); ta.setSelectionRange(at, at); if (!editing) sessionStorage.setItem(draftKey, ta.value); grow();
+      hidePicks(); ta.focus(); ta.setSelectionRange(at, at); if (!editing) keepDraft(dk, ta.value); grow();
     }
-    ta.addEventListener('input', () => { if (!editing) sessionStorage.setItem(draftKey, ta.value); grow(); look(); });
+    ta.addEventListener('input', () => { if (!editing) keepDraft(dk, ta.value); grow(); look(); });
     ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) hidePicks(); }, 150));
     ta.addEventListener('paste', e => { const ps = pictures((e.clipboardData && e.clipboardData.files) || []); if (ps.length && !e.clipboardData.getData('text/plain')) { e.preventDefault(); addPics(ps); } });
     ta.addEventListener('keydown', e => {
@@ -1117,15 +1225,17 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
         if (e.key === 'Escape') return hidePicks();
       }
       if (e.key === 'Escape' && editing) return stopEdit();
-      if (e.key === 'ArrowUp' && !ta.value && !atts.length && !parent && isChan(k)) { // edit the last thing you said
-        const p = sorted(M.convos[k] || { posts: new Map() }).reverse().find(x => x.author === our());
-        if (p && canEdit(k, p)) { e.preventDefault(); edit(p); } return;
+      if (e.key === 'Escape' && parent && !ta.value && !atts.length && st.thread) { e.stopPropagation(); st.thread = null; drawMain(); return void composerFor(k).focusIn(); }
+      if (e.key === 'ArrowUp' && !ta.value && !atts.length && isChan(k)) { // edit the last thing you said
+        const c = M.convos[k] || { posts: new Map() }, top = parent && c.posts.get(parent.key);
+        const p = (parent ? [...((top || {}).replies || [])] : sorted(c)).reverse().find(x => x.author === our());
+        if (p && canEdit(k, p)) { e.preventDefault(); edit(p, top); } return;
       }
       if (e.key === 'Enter' && !e.shiftKey && !TOUCH.matches) { e.preventDefault(); send(); }
     });
     setTimeout(() => { grow(); if (!parent && !TOUCH.matches && document.activeElement === document.body) ta.focus(); }, 0);
     const el = h('div', { class: 'mcompw' }, list, strip, h('button', { class: 'wb mpic', title: 'Picture', onclick: () => pickPictures(addPics) }, icon('image')), ta, btn);
-    return Object.assign(el, { addPics, edit });
+    return Object.assign(el, { addPics, edit, addBlock: (v, label) => { atts.push({ block: v.block, label }); drawAtts(); ta.focus(); }, addText: t => { ta.value = t + ta.value; keepDraft(dk, ta.value); grow(); ta.focus(); }, focusIn: () => ta.focus() });
   }
 
   /* threads */
@@ -1178,57 +1288,81 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   }
   function threadBody(k, pk, old) {
     const p = M.convos[k].posts.get(pk), end = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60, was = old ? old.scrollTop : 0;
-    const list = h('div', { class: 'mlist' }, msgEl(k, p, false, null), h('div', { class: 'mday' }, h('span', null, `${p.replies.length} ${p.replies.length === 1 ? 'reply' : 'replies'}`)),
-      p.replies.map((r, i) => msgEl(k, r, i > 0 && p.replies[i - 1].author === r.author && r.sent - p.replies[i - 1].sent < 5 * 60e3, p)));
+    const rs = [...p.replies, ...outFor(k, pk)], mine = rs.length && rs[rs.length - 1].out && !rs[rs.length - 1].err;
+    const list = h('div', { class: 'mlist' }, msgEl(k, p, false, null), h('div', { class: 'mday' }, h('span', null, rs.length ? plural(rs.length, 'reply', 'replies') : 'No replies yet')),
+      rs.map((r, i) => msgEl(k, r, i > 0 && rs[i - 1].author === r.author && r.sent - rs[i - 1].sent < 5 * 60e3, p)));
     const b = h('div', { class: 'mbody' }, list);
-    requestAnimationFrame(() => { b.scrollTop = end ? b.scrollHeight : was; });
+    requestAnimationFrame(() => { b.scrollTop = end || mine ? b.scrollHeight : was; });
     return b;
   }
 
   /* notebook: cards, then a reader */
+  /* new posts redraw these: what you're typing and how far down you are stay */
+  const listAt = {};
+  const place = (body, k) => { const at = listAt[k] || 0; requestAnimationFrame(() => { body.scrollTop = at; body.addEventListener('scroll', () => { if (body.isConnected) listAt[k] = body.scrollTop; }); }); };
+  /* one post opened, with its comments. drawn again when either changes, unless you're writing the note itself */
+  let reader = null;
+  function openPost(k, p, back, inner) {
+    markThreadRead(k, p);
+    const body = h('div', { class: 'mbody' }), sigOf = p => JSON.stringify([p.content, p.meta, p.reacts, p.replies.map(r => [r.key, r.content, r.reacts, r.edited]), outFor(k, p.key).map(o => [o.key, o.err])]);
+    let sig = null, n = 0;
+    const draw = p => {
+      const s = sigOf(p); if (s === sig) return; const was = body.scrollTop, rs = [...p.replies, ...outFor(k, p.key)], mine = sig && rs.length > n && rs[rs.length - 1].author === our(); sig = s; n = rs.length;
+      const run = p.author === our() || canRun(groupOf(k));
+      clear(body, h('div', { class: 'row mrd' }, h('button', { class: 'btn', onclick: drawMain }, back), h('span', { class: 'grow' }),
+        h('button', { class: 'btn', title: 'React', onclick: e => emojiPick(e.currentTarget, em => react(k, p, em).catch(() => toast('Not added', 'bad'))) }, '☺'),
+        kindOf(k) === 'diary' && canEdit(k, p) ? h('button', { class: 'btn', onclick: () => writeNote(k, p) }, icon('file'), 'Edit') : null,
+        run ? h('button', { class: 'btn', title: 'Delete', onclick: async () => { if (await confirmAct(p.author === our() ? 'Delete this post?' : `Delete this post from ${nick(p.author)} for everyone?`)) try { await delPost(k, p); drawMain(); } catch { toast('Not deleted', 'bad'); } } }, icon('x')) : null),
+        inner(p), reactsEl(k, p) && h('div', { class: 'mrdr' }, reactsEl(k, p)),
+        h('div', { class: 'mday' }, h('span', null, rs.length ? plural(rs.length, 'comment') : 'No comments yet')), h('div', { class: 'mlist' }, rs.map(r => msgEl(k, r, false, p))));
+      body.scrollTop = mine ? body.scrollHeight : was;
+    };
+    draw(p); clear($('.mcol', main), body, composerFor(k, p)); reader = { k, key: p.key, body, draw };
+  }
   function notebook(body, k, c) {
     const ps = sorted(c).reverse();
-    const top = h('div', { class: 'row', style: { padding: '10px 14px 0' } }, h('span', { class: 'grow dim' }, ps.length + ' notes'), h('button', { class: 'btn pri', onclick: () => writeNote(k) }, icon('plus'), 'New note'));
+    const top = h('div', { class: 'row', style: { padding: '10px 14px 0' } }, h('span', { class: 'grow dim' }, plural(ps.length, 'note') + (c.older ? '+' : '')), h('button', { class: 'btn pri', onclick: () => writeNote(k) }, icon('plus'), 'New note'));
     body.append(top, h('div', { class: 'nbl' }, ps.map(p => {
       const m = p.meta || {};
       return h('div', { class: 'nbc', onclick: () => readNote(k, p) },
         m.image && /^https?:/.test(m.image) ? h('div', { class: 'nbimg', style: { backgroundImage: `url("${m.image.replace(/"/g, '%22')}")` } }) : null,
         h('div', { class: 'pad' }, h('div', { class: 'nbt' }, m.title || 'Untitled'), h('div', { class: 'dim nbx' }, plain(p.content).slice(0, 220)),
-          h('div', { class: 'faint mono', style: { fontSize: '10px', marginTop: '6px' } }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleDateString() + (p.replyCount ? ` · ${p.replyCount} comments` : ''))));
+          h('div', { class: 'faint mono', style: { fontSize: '10px', marginTop: '6px' } }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleDateString() + (p.replyCount ? ' · ' + plural(p.replyCount, 'comment') : ''))));
     }), c.older ? h('button', { class: 'btn older', onclick: () => loadConvo(k, true) }, 'Load older') : null));
+    if (!ps.length) body.append(h('div', { class: 'empty' }, 'No notes yet'));
+    place(body, k);
   }
   function readNote(k, p) {
-    markThreadRead(k, p);
-    const m = p.meta || {};
-    const body = h('div', { class: 'mbody' }, h('article', { class: 'note-read' },
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: drawMain }, '‹ Notes'), h('span', { class: 'grow' }), canEdit(k, p) ? h('button', { class: 'btn', onclick: () => writeNote(k, p) }, icon('file'), 'Edit') : null),
+    openPost(k, p, '‹ Notes', p => { const m = p.meta || {}; return h('article', { class: 'note-read' },
       m.image && /^https?:/.test(m.image) ? h('img', { class: 'nbcover', src: m.image, referrerpolicy: 'no-referrer' }) : null,
       h('h1', null, m.title || 'Untitled'), h('div', { class: 'faint mono' }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleString()),
-      story(p.content, { noPreview: true }), reactsEl(k, p),
-      h('div', { class: 'mday' }, h('span', null, `${p.replies.length} comments`)),
-      h('div', { class: 'mlist' }, p.replies.map(r => msgEl(k, r, false, p)))));
-    const col = $('.mcol', main); clear(col, body, composerFor(k, p));
+      story(p.content, { noPreview: true })); });
   }
   function writeNote(k, p) {
     const old = p && toText(p.content), om = (p && p.meta) || {};
     const t = h('input', { class: 'inp', placeholder: 'Title', value: om.title || '' }), img = h('input', { class: 'inp', placeholder: 'Cover image URL (optional)', value: om.image || '' });
     const ta = h('textarea', { class: 'inp', rows: 16, placeholder: 'Write…' }); if (old) ta.value = old.text;
-    const col = $('.mcol', main);
+    // kept as you write, until it's posted or cancelled
+    const nk = 'note:' + k + (p ? ':' + p.id : ''); let kept = null; try { kept = JSON.parse(localStorage.getItem('vantage-draft:' + nk)); } catch { }
+    if (kept) { t.value = kept.t; img.value = kept.i; ta.value = kept.b; }
+    [t, img, ta].forEach(x => x.addEventListener('input', () => keepDraft(nk, JSON.stringify({ t: t.value, i: img.value, b: ta.value }))));
+    const col = $('.mcol', main); reader = null;
     clear(col, h('div', { class: 'mbody pad', style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, t, img, ta,
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: drawMain }, 'Cancel'), h('span', { class: 'grow' }), h('button', { class: 'btn pri', onclick: async () => {
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { keepDraft(nk, ''); drawMain(); } }, 'Cancel'), h('span', { class: 'grow' }), h('button', { class: 'btn pri', onclick: async () => {
         if (!t.value.trim()) return toast('Needs a title', 'bad');
         const paras = toStory(ta.value, true), meta = { description: '', cover: '', ...om, title: t.value.trim(), image: img.value.trim() };
-        try { if (p) await editPost(k, p, null, [...old.pre, ...paras, ...old.post], meta); else await sendPost(k, paras, meta); drawMain(); } catch { toast('Not posted', 'bad'); }
+        try { if (p) await editPost(k, p, null, [...old.pre, ...paras, ...old.post], meta); else await sendPost(k, paras, meta); keepDraft(nk, ''); drawMain(); } catch { toast('Not posted', 'bad'); }
       } }, p ? 'Save' : 'Publish'))));
     t.focus();
   }
 
   /* gallery: a grid of images, links and text */
+  const galIn = {}; let typed = null; // what had the cursor before a redraw
   function gallery(body, k, c) {
     const ps = sorted(c).reverse();
-    const url = h('input', { class: 'inp grow', placeholder: 'Post an image URL, a link, or text' });
+    const url = galIn[k] || (galIn[k] = h('input', { class: 'inp grow', placeholder: 'Post an image URL, a link, or text' })), typing = typed === url;
     const go = async () => { const v = url.value.trim(); if (!v) return; try { await sendPost(k, toStory(v)); url.value = ''; } catch { toast('Not posted', 'bad'); } };
-    url.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    url.onkeydown = e => { if (e.key === 'Enter') go(); };
     const pics = async fs => { for (const f of fs) try { await sendPost(k, [(({ block }) => ({ block }))(await putPicture(f, () => { }))]); } catch (e) { toast(e.message, 'bad'); } };
     dropPictures(body, pics);
     add(body, h('div', { class: 'row', style: { padding: '10px 14px 0' } }, url, h('button', { class: 'wb mpic', title: 'Picture', onclick: () => pickPictures(pics) }, icon('image')), h('button', { class: 'btn pri', onclick: go }, 'Post')),
@@ -1237,14 +1371,11 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
         return h('div', { class: 'galc', onclick: () => galOpen(k, p), title: nick(p.author) },
           img ? h('div', { class: 'galimg', style: { backgroundImage: `url("${img.replace(/"/g, '%22')}")` } }) : h('div', { class: 'galtxt' }, plain(p.content).slice(0, 160)),
           p.replyCount ? h('span', { class: 'galn' }, p.replyCount) : null);
-      })), c.older ? h('button', { class: 'btn older', onclick: () => loadConvo(k, true) }, 'Load older') : null);
+      })), c.older ? h('button', { class: 'btn older', onclick: () => loadConvo(k, true) }, 'Load older') : null, ps.length ? null : h('div', { class: 'empty' }, 'Nothing here yet'));
+    if (typing) url.focus(); place(body, k);
   }
   function galOpen(k, p) {
-    markThreadRead(k, p);
-    const col = $('.mcol', main);
-    clear(col, h('div', { class: 'mbody' }, h('div', { class: 'pad' }, h('button', { class: 'btn', onclick: drawMain }, '‹ Gallery')),
-      h('div', { class: 'galview' }, story(p.content)), h('div', { class: 'pad' }, h('div', { class: 'faint mono' }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleString()), reactsEl(k, p)),
-      h('div', { class: 'mday' }, h('span', null, `${p.replies.length} comments`)), h('div', { class: 'mlist' }, p.replies.map(r => msgEl(k, r, false, p)))), composerFor(k, p));
+    openPost(k, p, '‹ Gallery', p => h('div', { class: 'galview' }, story(p.content), h('div', { class: 'faint mono' }, nick(p.author) + ' · ' + new Date(p.sent).toLocaleString())));
   }
 
   /* messages that land while you're elsewhere get the "new" line too */
@@ -1254,14 +1385,15 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   }
   /* keep things fresh */
   offs.push(on('grew', () => { if (stick && scroller) scroller.scrollTop = scroller.scrollHeight; }), on('jump', jumpTo));
-  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); drawThreads(); drawPeople(); if (frame && away()) drawMain(); if (!st.key && M.ready) drawMain(); seen(); }));
+  offs.push(on('msg', () => { const b = $('.lvl', main); if (b && st.key) clear(b, icon(levelOf(st.key) === 'hush' ? 'belloff' : 'bell')); drawSide(); drawThreads(); drawPeople(); if (frame && (headSig(st.key) !== st.head || away())) drawMain(); if (!st.key && M.ready) drawMain(); seen(); }));
   let lastKey = null;
   const watchKey = () => {
     if (lastKey === st.key) return; lastKey = st.key;
     if (watchKey.off) watchKey.off();
     if (st.key) watchKey.off = on('msg:' + st.key, () => {
       // don't yank a reader or note editor out from under the user
-      if ($('.note-read, .galview, .mbody.pad', main)) return;
+      if ($('.mbody.pad', main)) return;
+      if (reader && reader.k === st.key && reader.body.isConnected) { const p = M.convos[st.key].posts.get(reader.key); return p ? reader.draw(p) : drawMain(); }
       away(); drawMain();
       seen();
     });
@@ -1276,7 +1408,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     return out;
   };
   w.onOpts = o => { if (o && o.key && o.key !== st.key) select(o.key, kindOf(o.key) === 'dm'); };
-  const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } if (ppl.hidden === pplOn()) drawPeople(); });
+  const ro = new ResizeObserver(() => { const n = pane.clientWidth < 640; if (n !== st.narrow) { st.narrow = n; pane.classList.toggle('narrow', n); } pane.classList.toggle('snug', !n && main.clientWidth < 660); hold(); if (ppl.hidden === pplOn()) drawPeople(); });
   ro.observe(pane);
   const vis = () => { if (!document.hidden && st.key && (w.widget || WM.focus === w)) seen(); };
   root.addEventListener('pointerdown', () => requestAnimationFrame(seen)); // coming back to this window
@@ -1291,6 +1423,10 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     if (held) shows(held, false, w.widget);
   };
 };
+const draftOf = k => { try { return localStorage.getItem('vantage-draft:' + k) || ''; } catch { return ''; } };
+function keepDraft(k, t) { try { t ? localStorage.setItem('vantage-draft:' + k, t) : localStorage.removeItem('vantage-draft:' + k); } catch { } }
+const plural = (n, a, b = a + 's') => n + ' ' + (n === 1 ? a : b);
+const isShip = s => new RegExp('^(?:' + SHIPRX + ')$').test(s);
 const fmtT = ms => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: !S.L.prefs.h24 });
 const reactGlyph = e => /^:[a-z0-9_+-]+:$/i.test(e) ? h('span', { class: 'mono' }, e) : e;
 function firstImage(content) {
@@ -1328,8 +1464,13 @@ async function joinChan(k, f) {
 async function joinGroup(f) {
   f = f.trim().replace(/^.*\/groups\//, '');
   if (!/^~[a-z-]+\/[a-z0-9-]+$/.test(f)) return toast('Group IDs look like ~host/name', 'bad');
-  try { await CH.poke('groups', 'group-join', { flag: f, 'join-all': true }); toast('Joining ' + f, 'ok'); } catch { toast('Could not join', 'bad'); }
-  setTimeout(msgLoad, 3000); setTimeout(msgLoad, 10000);
+  if (M.groups[f]) { const n = Object.keys(M.groups[f].channels || {})[0]; return n && openConvo(n); }
+  try { await CH.poke('groups', 'group-join', { flag: f, 'join-all': true }); toast('Joining ' + f, 'ok'); } catch { return toast('Could not join', 'bad'); }
+  for (let i = 0; i < 20; i++) { // open it once it's here
+    await new Promise(r => setTimeout(r, i < 5 ? 1000 : 3000)); await msgLoad().catch(() => { });
+    const n = M.groups[f] && Object.keys(M.groups[f].channels || {}).find(n => kindOf(n) === 'chat'); if (n) return openConvo(n);
+  }
+  if (!M.groups[f]) toast('No answer from ' + hostOf(f) + ' yet: it’ll show up here if it lets you in');
 }
 function createGroup() {
   const t = h('input', { class: 'inp', placeholder: 'Title' }), slug = h('input', { class: 'inp', placeholder: 'id (letters, numbers, dashes)' });

@@ -40,11 +40,19 @@ const tell = m => { if (parent !== window) parent.postMessage(m, location.origin
 tell({ vantage: 'app', can: ['go'] });
 ```
 
-Vantage replies `{ vantage: 'app', can: [...] }` with what it can do: `media`, and `share` if Tlon is installed. Only show a share button once you've heard `share`.
+Vantage replies `{ vantage: 'app', can: [...] }` with what it can do: `media`, `open`, and `share` if Tlon is installed. Only show a share button once you've heard `share`.
 
 ### Moving to another page
 
 With `can: ['go']`, notifications, links and search results reach a window that's already open as `{ vantage: 'go', path }`. Go there without reloading. Leave `go` out and Vantage opens a window or loads the address instead.
+
+### Wearing the user's theme
+
+With `can: ['theme']`, Vantage sends `{ vantage: 'theme', light, vars }` straight after hello, and again whenever the theme changes. `vars` holds CSS variables to set on your `<html>`: `--acc`, `--acc-rgb` (three numbers, for `rgba()`), `--text`, `--text2`, `--dim`, `--faint`, `--ok`, `--warn`, `--bad`, `--violet`, and `--rk` (how round corners are, 0 for square). Sextant ([source](https://github.com/nosfyl/sextant)) does this.
+
+### Opening another app
+
+`tell({ vantage: 'open', desk: 'calendar', path: '/apps/calendar' })` opens an installed app in a window of its own.
 
 ### What's playing
 

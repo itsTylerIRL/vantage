@@ -671,7 +671,7 @@ body.touch .mpk { min-height: 44px; }
 .mreplies:hover { background: var(--acc-d); }
 .mreplies .rav { display: flex; gap: 2px; }
 .macts { position: absolute; right: 12px; top: -10px; display: none; gap: 1px; background: var(--panel2); border: 1px solid var(--line2); border-radius: calc(4px * var(--rk)); padding: 1px; }
-body:not(.touch) .m:hover .macts, .m.act .macts { display: flex; }
+body:not(.touch) .m:hover .macts, .m.tap .macts { display: flex; }
 .macts .wb { width: 24px; height: 22px; border: 0; background: none; color: var(--dim); display: grid; place-items: center; font-size: 13px; }
 .macts .wb:hover { color: var(--acc); background: var(--panel3); }
 .epick { display: flex; gap: 2px; padding: 4px; align-items: center; }
@@ -680,6 +680,21 @@ body:not(.touch) .m:hover .macts, .m.act .macts { display: flex; }
 .mcompw { position: relative; display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; padding: 8px 12px 10px; border-top: 1px solid var(--line); flex: none; }
 .mcomp { flex: 1; min-width: 0; resize: none; min-height: 32px; max-height: 160px; padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line2); border-radius: calc(4px * var(--rk)); color: var(--text); font: 12.5px/1.4 var(--body, inherit); outline: none; }
 .mcomp:focus { border-color: var(--acc); }
+.m.out { opacity: .55; } .m.out.err { opacity: 1; } .mfail { display: flex; gap: 10px; color: var(--bad); font-size: 11px; } .mfail button { border: 0; padding: 0; background: none; color: var(--acc); font-size: 11px; }
+.mnote { margin: 8px 14px 2px; text-align: center; color: var(--faint); font-size: 11px; }
+.mention.me { background: var(--acc); color: var(--on-acc); }
+.mrow .ml { display: flex; gap: 6px; align-items: baseline; } .mrow .ml { min-width: 0; } .mago { margin-left: auto; flex: none; font: 400 10px var(--mono); color: var(--faint); } .mdr { color: var(--warn); }
+.mrow.inv .ml { display: block; }
+.mrd { padding: 10px 14px 0; gap: 6px; } .mrdr { padding: 0 14px; max-width: 720px; margin: 0 auto; }
+.ppk { grid-template-columns: minmax(0, 1fr); width: 320px; padding: 10px; display: grid; gap: 8px; } .ppk .row { gap: 6px; } .ppk .inp { flex: 1; min-width: 0; } .ppk .ppl { margin: 0 -10px -10px; } .ppk .mpk { padding: 5px 12px; }
+.ppc { display: flex; flex-wrap: wrap; gap: 4px; } .ppc[hidden] { display: none; } .ppx { display: flex; align-items: center; gap: 5px; padding: 2px 5px 2px 8px; border: 1px solid var(--line2); border-radius: calc(4px * var(--rk)); background: var(--acc-d); color: var(--text); font-size: 11.5px; } .ppx svg { width: 9px; height: 9px; }
+.mlook { position: fixed; inset: 0; z-index: 9600; display: grid; place-items: center; background: rgb(0 0 0 / .86); cursor: zoom-out; outline: none; animation: vfade .12s ease-out; } .mlook > img { max-width: 94vw; max-height: 92vh; object-fit: contain; }
+.mlb { position: absolute; top: 12px; right: 14px; display: flex; gap: 6px; } .mlb .wb { color: #fff; }
+.msg.snug .mcols:has(.mthread) > .mcol { display: none; } .msg.snug .mthread { flex: 1; border-left: 0; }
+.mthread .mreplies { display: none; }
+.mhn { min-width: 0; } .mhn > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.narrow .mgear, .msg.narrow:not(.solo) .lvl { display: none; } /* both are under More */
+.mcompw > .btn { height: 32px; }
 .mthread { flex: 0 0 340px; display: flex; flex-direction: column; border-left: 1px solid var(--line); min-width: 0; }
 .msg-ppl { flex: 0 0 210px; width: 210px; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--side); min-height: 0; }
 .msg-ppl[hidden], .pplf[hidden] { display: none; }
@@ -696,7 +711,7 @@ body.mobile .msg-ppl .mhead { padding: 4px 4px 4px 12px; } body.mobile .pplr { m
 .nbimg { height: 120px; background-size: cover; background-position: center; }
 .nbt { font: 15px var(--head); letter-spacing: .05em; color: var(--text); margin-bottom: 4px; }
 .nbx { font-size: 11.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.note-read { max-width: 720px; margin: 0 auto; padding: 14px 20px 30px; }
+.note-read { max-width: 720px; margin: 0 auto; padding: 4px 20px 24px; }
 .note-read h1 { font: 24px var(--head); letter-spacing: .05em; color: var(--text); margin: 14px 0 4px; }
 .note-read .story { font-size: 14px; line-height: 1.7; margin-top: 16px; }
 .nbcover { width: 100%; max-height: 300px; object-fit: cover; border-radius: calc(6px * var(--rk)); margin-top: 10px; }
@@ -706,7 +721,7 @@ body.mobile .msg-ppl .mhead { padding: 4px 4px 4px 12px; } body.mobile .pplr { m
 .galimg { width: 100%; height: 100%; background-size: cover; background-position: center; }
 .galtxt { padding: 10px; font-size: 11.5px; color: var(--text2); overflow: hidden; height: 100%; }
 .galn { position: absolute; right: 5px; bottom: 5px; font: 9.5px var(--mono); background: var(--well2); padding: 1px 5px; border-radius: calc(6px * var(--rk)); color: var(--text2); }
-.galview { padding: 0 14px; }
+.galview { padding: 10px 14px 8px; }
 .galview .mimg { max-width: 100%; }
 .galview .mimg img { max-height: 60vh; }
 /* narrow windows: list or conversation, not both */

@@ -1304,7 +1304,7 @@ function applyTheme(accent, light, quiet) {
   const two = LOADER.second(); st.setProperty('--violet', `rgb(${two.join(',')})`);
   WALL.color(rgb, light, two);
   applyLook(light);
-  if (!quiet) tellWidgets({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
+  if (!quiet) tellWidgets(themeMsg());
 }
 /* corners, glass and the desktop's trimmings */
 const CORNERS = { square: 0, soft: 1, round: 1.7 };
@@ -1940,22 +1940,27 @@ document.addEventListener('click', e => { // in Messages, mostly
   const a = e.target.closest && e.target.closest('a[target="_blank"]'), to = a && !e.ctrlKey && !e.metaKey && !e.shiftKey && linkHome(a.href);
   if (to) { e.preventDefault(); openAt(to.desk, to.path); }
 });
-const themeVars = () => { const c = getComputedStyle(document.documentElement); return Object.fromEntries(['--acc', '--acc-rgb', '--text', '--text2', '--dim', '--faint', '--ok', '--warn', '--bad'].map(k => [k, c.getPropertyValue(k).trim()])); };
+const themeVars = () => { const c = getComputedStyle(document.documentElement); return Object.fromEntries(['--acc', '--acc-rgb', '--text', '--text2', '--dim', '--faint', '--ok', '--warn', '--bad', '--violet', '--rk'].map(k => [k, c.getPropertyValue(k).trim()])); };
 const wframes = () => $$('iframe.wfr');
-function tellWidgets(m) { wframes().forEach(f => f.contentWindow && f.contentWindow.postMessage(m, location.origin)); }
+function tellWidgets(m) {
+  wframes().forEach(f => f.contentWindow && f.contentWindow.postMessage(m, location.origin));
+  for (const w of WM.wins.values()) if (w.can && w.can.includes('theme')) tellApp(w, m);
+}
+const themeMsg = () => ({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() });
 addEventListener('message', e => {
   if (e.origin !== location.origin || !e.data || !e.data.vantage) return;
   const w = appWin(e.source);
   if (w) {
     const m = e.data;
-    if (m.vantage === 'app') { dropApp(w); w.can = Array.isArray(m.can) ? m.can : []; tellApp(w, { vantage: 'app', can: typeof shareSheet === 'function' && S.byDesk.groups ? ['share', 'media'] : ['media'] }); }
+    if (m.vantage === 'app') { dropApp(w); w.can = Array.isArray(m.can) ? m.can : []; tellApp(w, { vantage: 'app', can: ['media', 'open', ...(typeof shareSheet === 'function' && S.byDesk.groups ? ['share'] : [])] }); if (w.can.includes('theme')) tellApp(w, themeMsg()); }
     else if (m.vantage === 'media' && w.can) setMedia(w, m.media);
+    else if (m.vantage === 'open' && w.can && isLocal(m.path) && S.byDesk[m.desk]) openAt(m.desk, m.path);
     else if (m.vantage === 'share' && w.can && typeof shareSheet === 'function') shareSheet(w, m);
     return;
   }
   const f = wframes().find(x => x.contentWindow === e.source); if (!f) return;
   const m = e.data;
-  if (m.vantage === 'hello') e.source.postMessage({ vantage: 'theme', light: !!S.L.prefs.light, vars: themeVars() }, location.origin);
+  if (m.vantage === 'hello') e.source.postMessage(themeMsg(), location.origin);
   else if (m.vantage === 'height' && m.height > 0) f.style.height = clamp(Math.round(m.height), 40, 1200) + 'px';
   else if (m.vantage === 'open') openAt(f.dataset.desk, m.path);
 });
