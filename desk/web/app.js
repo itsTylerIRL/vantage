@@ -74,6 +74,7 @@ const P = {
   hand: '<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V5.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 13.5a1.5 1.5 0 0 1 2.6-1.4L8 14" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   unread: '<path d="M4 7h9M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18.5" cy="6.5" r="3" fill="currentColor"/>',
   msg: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  talk: '<path d="M3 4h12v8H8l-3 3v-3H3zM18 9h3v8h-2v3l-3-3h-6v-2" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.5 7.6C4.3 9.2 3 12 3 12s4 6 9 6a9 9 0 0 0 3.6-.8" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   cloud: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18z" fill="none" stroke="currentColor" stroke-width="1.8"/>',
@@ -170,6 +171,9 @@ const SYS = {
   monitor: { title: 'System Monitor', icon: 'pulse', w: 860, h: 600 },
   settings: { title: 'Settings', icon: 'gear', w: 800, h: 580 },
 };
+/* the order people meet them in: talk, get apps, find things, yourself, the machine. settings
+   is always last, whatever else is moved */
+const SYSORDER = ['messages', 'chat', 'center', 'explorer', 'storage', 'idcard', 'visitors', 'terminal', 'monitor', 'settings'].map(k => 'sys:' + k), LAST = 'sys:settings';
 const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
 const WALLS = ['isoline', 'image', 'shuffle', 'none'];
 const DEF_ACCENT = '#8be9fd';
@@ -915,6 +919,7 @@ function openApp(desk, { url, fresh } = {}) {
 }
 function openSys(kind, opts) {
   closeLauncher();
+  if (SYS[kind] && SYS[kind].go) return SYS[kind].go(); // a way into another window
   const ex = [...WM.wins.values()].find(w => w.kind === kind);
   if (ex) {
     if (opts) { ex.opts = opts; ex.onOpts && ex.onOpts(opts); }
@@ -936,6 +941,7 @@ function renderTasks() {
   const box = $('#tasks'); if (!box || held('tasks', renderTasks)) return;
   UNREAD = unreadBy();
   if (typeof msgUnreadTotal === 'function') UNREAD['sys:messages'] = msgUnreadTotal();
+  if (SYS.chat) UNREAD['sys:chat'] = M.loud[VCHAT.nest] || 0;
   const groups = new Map();
   for (const k of S.L.pinned) if (appInfo(k)) groups.set(k, []);
   for (const w of [...WM.wins.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
@@ -1310,23 +1316,36 @@ let LAUNCH = null;
 function launchItems() {
   // the user's order first, anything new after it. the phone's home page shares it
   const hp = homePref(), sorted = (as, ks) => { const at = a => { const i = ks.indexOf(a.key); return i < 0 ? 1e6 : i; }; return as.sort((a, b) => at(a) - at(b)); };
-  const sys = sorted(Object.keys(SYS).map(k => appInfo('sys:' + k)), hp.system);
+  const sys = sorted(Object.keys(SYS).map(k => appInfo('sys:' + k)), orderOf('system'));
   const apps = sorted(S.desks.filter(launchable).map(d => appInfo(d.desk)), hp.apps);
   // hidden apps stay findable by search
   const off = S.desks.filter(d => d.docket && d.zest !== 'live').map(d => appInfo(d.desk));
   return { sys, apps, off };
 }
 const redrawApps = () => { if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobile(); if (DIR) DIR.draw(); };
+/* a section's order. a system app the user's own order doesn't know yet goes after the one it
+   follows in ours, not to the end */
+function orderOf(sec) {
+  const hp = homePref(); if (sec !== 'system') return hp[sec];
+  const o = [...hp.system], tucked = new Set(Object.values(hp.dirs).flatMap(d => d.keys));
+  SYSORDER.forEach((k, i) => {
+    if (o.includes(k) || tucked.has(k)) return;
+    const before = SYSORDER.slice(0, i).reverse().find(x => o.includes(x));
+    let at = before ? o.indexOf(before) + 1 : 0; if (!before) while (at < o.length && o[at].startsWith('dir:')) at++;
+    o.splice(at, 0, k);
+  });
+  return o.includes(LAST) ? [...o.filter(k => k !== LAST), LAST] : o;
+}
 /* folders: 'dir:<id>' in a section's order, and hp.dirs[id] = { sec, name, keys }.
    → the section's tiles, with foldered apps tucked away */
 function withDirs(sec, as) {
-  const hp = homePref(), by = new Map(as.map(a => [a.key, a])), hid = new Set(), at = k => { const i = hp[sec].indexOf(k); return i < 0 ? 1e6 : i; };
+  const hp = homePref(), by = new Map(as.map(a => [a.key, a])), hid = new Set(), ord = orderOf(sec), at = k => { const i = ord.indexOf(k); return i < 0 ? 1e6 : i; };
   const ds = Object.entries(hp.dirs).filter(([, d]) => d.sec === sec).map(([id, d]) => ({ key: 'dir:' + id, dir: id, sec, title: d.name, apps: d.keys.map(k => by.get(k)).filter(Boolean) })).filter(d => d.apps.length);
   ds.forEach(d => d.apps.forEach(a => hid.add(a.key)));
   return [...as.filter(a => !hid.has(a.key)), ...ds].sort((a, b) => at(a.key) - at(b.key));
 }
 const secApps = sec => { const l = launchItems(); return sec === 'apps' ? l.apps : l.sys; };
-function settle(sec) { const hp = homePref(); hp[sec] = [...new Set([...hp[sec], ...withDirs(sec, secApps(sec)).map(a => a.key)])]; return hp; } // every tile gets a written-down place
+function settle(sec) { const hp = homePref(); hp[sec] = [...new Set([...orderOf(sec), ...withDirs(sec, secApps(sec)).map(a => a.key)])]; return hp; } // every tile gets a written-down place
 function intoDir(sec, key, onto) {
   const hp = settle(sec), o = hp[sec];
   if (onto.startsWith('dir:')) hp.dirs[onto.slice(4)].keys.push(key);
@@ -1374,7 +1393,8 @@ function dirTile(d, act) {
 function saveOrder(sec, keys) {
   const hp = homePref(), on = new Set(keys), all = withDirs(sec, secApps(sec)).map(a => a.key);
   let i = 0;
-  hp[sec] = [...new Set([...hp[sec], ...all])].map(k => on.has(k) ? keys[i++] : k);
+  hp[sec] = [...new Set([...orderOf(sec), ...all])].map(k => on.has(k) ? keys[i++] : k);
+  hp[sec] = orderOf(sec);
   saveLayout(); redrawApps();
 }
 function resetOrder(...secs) {

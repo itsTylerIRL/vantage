@@ -5,6 +5,10 @@
 'use strict';
 
 SYS.messages = { title: 'Messages', icon: 'msg', w: 1100, h: 700 };
+/* Vantage's own channel, in a public group. System has a way straight to it.
+   for development, another one:  localStorage['vantage-chat'] = '~nec/some-group chat/~nec/some-chat' */
+const VCHAT = (() => { let s = ''; try { s = localStorage.getItem('vantage-chat'); } catch { } const [group, nest] = (s || '~nosfyl/v1qudv4m chat/~nosfyl/vd32ccg').split(' '); return { group, nest }; })();
+SYS.chat = { title: 'Vantage Chat', icon: 'talk', go: () => openConvo(VCHAT.nest) };
 
 const M = {
   ready: false, loading: null,
@@ -50,7 +54,7 @@ function convoTitle(k) {
     return ppl.length ? ppl.map(nick).slice(0, 3).join(', ') + (ppl.length > 3 ? ` +${ppl.length - 3}` : '') : 'Group DM';
   }
   const g = M.groups[groupOf(k)], c = g && g.channels[k];
-  return (c && c.meta && c.meta.title) || k.split('/').pop();
+  return (c && c.meta && c.meta.title) || (k === VCHAT.nest ? 'Vantage' : k.split('/').pop());
 }
 /* a profile picture, else the ship's sigil, else a letter (comets have no sigil) */
 const SIG = { urls: {}, on: false };
@@ -277,7 +281,7 @@ async function loadConvo(k, older) {
   const c = M.convos[k] = M.convos[k] || { posts: new Map(), older: null, loaded: false };
   if (older && !c.older) return false;
   const [app, path] = postsPath(k, older ? 'older' : 'newest', c.older);
-  let r; try { r = await scry(app, path); } catch { c.loaded = true; emit('msg:' + k); return false; }
+  let r; try { r = await scry(app, path); c.out = false; } catch (e) { c.out = isChan(k) && !c.posts.size && /scry 404/.test(e.message); c.loaded = true; emit('msg:' + k); return false; }
   const items = r.posts || r.writs || {};
   for (const [id, raw] of Object.entries(items)) {
     const p = norm(raw, id);
@@ -814,6 +818,8 @@ VIEWS.messages = (root, w) => {
     if (id) { M.jump = { k: st.key, id, thread: true }; jumpTo(); }
   }
   function drawThreads() {
+    const ts = (M.threads || {})[st.key] || {}; // may be heard of after the messages are drawn
+    $$('.mreplies', main).forEach(b => b.classList.toggle('n', !!ts[b.dataset.t]));
     const el = $('.mth', main), n = threadsLeft(st.key || ''); if (!el || el._n === n) return; el._n = n;
     clear(el, n ? h('button', { class: 'btn', title: 'Open the thread', onclick: nextThread }, n + ' new ' + (n === 1 ? 'reply' : 'replies')) : null);
   }
@@ -828,11 +834,13 @@ VIEWS.messages = (root, w) => {
       h('button', { class: 'wb back', title: 'Back', onclick: () => pane.classList.remove('in') }, '‹'),
       kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
       h('div', { class: 'grow' }, h('div', { class: 'mtitle' }, convoTitle(k)),
-        h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k)) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
+        h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? ((M.clubs[k] || {}).team || []).length + ' members' : ((g && g.meta && g.meta.title) || groupOf(k) || (k === VCHAT.nest ? VCHAT.group : k.split('/')[1])) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
       h('span', { class: 'mth' }),
       h('button', { class: 'wb lvl', title: 'Alerts', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); levelMenu(k, r.left - 120, r.bottom + 2); } }, icon(levelOf(k) === 'hush' ? 'belloff' : 'bell')),
       kd === 'dm' && k !== our() ? h('button', { class: 'wb', title: 'Their apps', onclick: () => openSys('center', { tab: 'get', ship: k }) }, icon('store')) : null,
       h('button', { class: 'wb', title: 'Refresh', onclick: () => loadConvo(k) }, icon('refresh')));
+    // a channel we aren't in: nothing to read or write yet
+    if (c && c.loaded && c.out) { frame = null; return clear(main, head, joinCard(k)); }
     const body = h('div', { class: 'mbody' }), talk = kd === 'chat' || kd === 'dm' || kd === 'club';
     body.addEventListener('load', () => { if (stick && body === scroller) body.scrollTop = body.scrollHeight; }, true); // pictures arrive late
     if (talk && frame && frame.k === k && frame.thread === st.thread && frame.col.isConnected && (!st.thread || c.posts.has(st.thread))) {
@@ -928,7 +936,7 @@ VIEWS.messages = (root, w) => {
         cont ? null : h('div', { class: 'mwho' }, h('span', { class: 'mname', title: p.author, onclick: e => profile(p.author, e.currentTarget) }, nick(p.author)), h('span', { class: 'mtime', title: new Date(p.sent).toLocaleString() }, fmtT(p.sent)), p.edited ? h('span', { class: 'mtime' }, 'edited') : null),
         story(p.content),
         reactsEl(k, p, parent),
-        !parent && p.replyCount ? h('button', { class: 'mreplies' + (((M.threads || {})[k] || {})[threadId(k, p)] ? ' n' : ''), onclick: () => openThread(p) }, h('span', { class: 'rav' }, p.lastRepliers.slice(0, 3).map(s => avatar(s, 'xs'))), `${p.replyCount} ${p.replyCount === 1 ? 'reply' : 'replies'}`) : null),
+        !parent && p.replyCount ? h('button', { class: 'mreplies' + (((M.threads || {})[k] || {})[threadId(k, p)] ? ' n' : ''), 'data-t': threadId(k, p), onclick: () => openThread(p) }, h('span', { class: 'rav' }, p.lastRepliers.slice(0, 3).map(s => avatar(s, 'xs'))), `${p.replyCount} ${p.replyCount === 1 ? 'reply' : 'replies'}`) : null),
       h('div', { class: 'macts' },
         h('button', { class: 'wb', title: 'React', onclick: e => emojiPick(e.currentTarget, em => react(k, p, em, parent)) }, '☺'),
         !parent ? h('button', { class: 'wb', title: 'Reply in thread', onclick: () => openThread(p) }, icon('msg')) : null,
@@ -1181,6 +1189,30 @@ function firstImage(content) {
     if (v.inline) { const m = JSON.stringify(v.inline).match(URLRX); const u = m && m.find(x => IMG.test(x)); if (u) return u; }
   }
   return null;
+}
+function joinCard(k) {
+  const f = groupOf(k) || (k === VCHAT.nest ? VCHAT.group : null), c = M.convos[k], g = M.groups[f];
+  return h('div', { class: 'mjoin' }, h('b', null, convoTitle(k)),
+    h('p', null, !f ? 'You’re not in this channel’s group.' : g ? 'A channel in ' + ((g.meta && g.meta.title) || f) + ' you haven’t joined.' : k === VCHAT.nest ? 'Vantage’s channel, in ~nosfyl ops, a public Tlon group.' : 'A channel in ' + f + '.'),
+    f ? h('button', { class: 'btn pri', disabled: !!c.joining, onclick: () => joinChan(k, f) }, c.joining ? 'Joining…' : 'Join') : null, c.why ? h('p', { class: 'faint' }, c.why) : null);
+}
+/* into the group if need be, then the channel. its host has to hear we're in the group first, so ask again */
+async function joinChan(k, f) {
+  const c = M.convos[k]; if (c.joining) return;
+  c.joining = true; c.why = ''; emit('msg:' + k);
+  if (!M.groups[f]) await CH.poke('groups', 'group-join', { flag: f, 'join-all': true }).catch(() => { });
+  for (let i = 0; i < 36 && c.out; i++) {
+    if (i % 5 === 1) chanPoke(k, { join: f }).catch(() => { });
+    await new Promise(r => setTimeout(r, 800));
+    try { await scry('channels', postsPath(k, 'newest', null, 1)[1]); c.out = false; } catch { }
+  }
+  c.joining = false;
+  if (c.out) c.why = 'No answer yet. Try again in a bit.'; else {
+    // a load already under way may have asked before we were in
+    for (let i = 0; i < 6; i++) { await msgLoad().catch(() => { }); if (groupOf(k)) break; await new Promise(r => setTimeout(r, 700)); }
+    await loadConvo(k);
+  }
+  emit('msg:' + k);
 }
 async function joinGroup(f) {
   f = f.trim().replace(/^.*\/groups\//, '');
