@@ -14,6 +14,7 @@ const M = {
   ready: false, loading: null,
   groups: {},      // flag -> group (meta, channels, sections, section-order)
   dms: [], clubs: {}, dmInvites: [], groupInvites: {},
+  pins: [],        // convo keys and group flags kept on top, shared with the Tlon apps
   heads: {},       // convo key -> { recency, latest }
   unread: {},      // convo key -> count (from %activity)
   loud: {},        // the same, only what its alert setting lets through
@@ -33,7 +34,7 @@ const our = () => S.vitals && S.vitals.ship;
    channel: its nest (chat/~host/name, diary/..., heap/...)
    dm: ~ship · group dm: club id (0v...) */
 const kindOf = k => k.startsWith('chat/') ? 'chat' : k.startsWith('diary/') ? 'diary' : k.startsWith('heap/') ? 'heap' : k.startsWith('~') ? 'dm' : 'club';
-const isChan = k => /^(chat|diary|heap)\//.test(k);
+const isChan = k => /^(chat|diary|heap)\//.test(k), isFlag = k => /^~[a-z-]+\//.test(k); // a group
 const KICON = { chat: '#', diary: '≡', heap: '▦', dm: '@', club: '⁂' };
 
 /* @ud with dots, and @da from unix ms: how %chat names a new message */
@@ -73,11 +74,15 @@ function sigilUrl(ship) {
   return SIG.urls[ship] = u;
 }
 const PICS = {}; // picture url -> false once it failed to load
-function picOf(ship) {
-  const c = M.contacts[ship], u = c && c.avatar;
+/* a picture's address, unless it isn't one or won't load */
+function goodPic(u) {
   if (!u || !/^https:\/\//.test(u) || PICS[u] === false) return null;
   if (!(u in PICS)) { PICS[u] = true; const i = new Image(); i.referrerPolicy = 'no-referrer'; i.onerror = () => { PICS[u] = false; peopleSoon(); }; i.src = u; }
   return u;
+}
+function picOf(ship) {
+  const c = M.contacts[ship], u = c && c.avatar;
+  return goodPic(u);
 }
 function avatar(ship, cls = '') {
   const el = h('span', { class: 'mav ' + cls, title: ship }), u = picOf(ship) || sigilUrl(ship);
@@ -120,7 +125,7 @@ async function msgLoad() {
     if (heads) M.heads = {};
     for (const x of (heads && heads.channels) || []) M.heads[x.nest] = x;
     for (const x of (heads && heads.dms) || []) M.heads[typeof x.whom === 'string' ? x.whom : x.whom.ship || x.whom.club] = x;
-    await Promise.all([msgActivity(), msgContacts(), msgForeigns(), msgVolumes()]);
+    await Promise.all([msgActivity(), msgContacts(), msgForeigns(), msgVolumes(), msgPins()]);
     M.ready = true; emit('msg');
     meet([...M.dms, ...M.dmInvites, ...Object.values(M.clubs).flatMap(c => c.team || [])]);
   })().finally(() => { M.loading = null; });
@@ -225,6 +230,55 @@ function levelMenu(k, x, y, row) {
 async function msgForeigns() {
   try { M.groupInvites = await scry('groups', '/v1/foreigns') || {}; } catch { M.groupInvites = {}; }
 }
+/* ---------- pins ----------
+   to the top of the list: Tlon's own pins, so they're the same in its apps.
+   to Vantage: an icon beside Vantage Chat, kept in the layout (prefs.convos: { k, title }) */
+let pinning = 0; // ours on the way: what the ship says meanwhile is old
+async function msgPins() {
+  const n = pinning;
+  try { const p = await scry('groups-ui', '/pins'); if (Array.isArray(p) && n === pinning && p.join() !== M.pins.join()) { M.pins = p; emit('msg'); } } catch { }
+}
+async function pinTop(k, yes) {
+  const was = M.pins; pinning++;
+  M.pins = [...was.filter(x => x !== k), ...(yes ? [k] : [])]; emit('msg');
+  try { await CH.poke('groups-ui', 'ui-action', { pins: { [yes ? 'add' : 'del']: k } }); } catch { M.pins = was; emit('msg'); toast(yes ? 'Not pinned' : 'Not unpinned', 'bad'); }
+  pinning++;
+}
+const hasIcon = k => (S.L.prefs.convos || []).some(c => c.k === k), iconKind = k => 'c:' + k;
+function pinIcon(k, yes) {
+  const L = S.L, key = 'sys:' + iconKind(k), rest = (L.prefs.convos || []).filter(c => c.k !== k), hp = homePref();
+  L.prefs.convos = yes ? [...rest, { k, title: convoTitle(k) }] : rest;
+  if (!yes) { // and from wherever its icon was put
+    L.pinned = L.pinned.filter(x => x !== key); L.recent = L.recent.filter(x => x !== key); L.prefs.autostart = L.prefs.autostart.filter(x => x !== key);
+    hp.system = hp.system.filter(x => x !== key); for (const d of Object.values(hp.dirs)) d.keys = d.keys.filter(x => x !== key);
+  }
+  syncIcons(); renderTasks(); redrawApps(); saveLayout();
+  if (yes) toast('Added next to Vantage Chat', 'ok');
+}
+/* its picture: theirs, or the group's, or a letter */
+function convoFace(k) {
+  if (kindOf(k) === 'dm') return { img: picOf(k) || sigilUrl(k), bg: picOf(k) ? null : shipColor(k) };
+  const g = M.groups[groupOf(k)];
+  return { img: goodPic(g && g.meta && g.meta.image) };
+}
+/* make SYS match prefs.convos, with the names and pictures we know now */
+let iconSig = '';
+function syncIcons() {
+  if (!S.L) return;
+  const want = S.L.prefs.convos || [], kinds = new Set(want.map(c => iconKind(c.k)));
+  for (const s in SYS) if (SYS[s].convo && !kinds.has(s)) { [...WM.wins.values()].filter(w => w.kind === s).forEach(closeWin); delete SYS[s]; delete VIEWS[s]; }
+  for (const c of want) {
+    const s = iconKind(c.k), f = convoFace(c.k);
+    if (M.ready && isConvo(c.k)) c.title = convoTitle(c.k);
+    SYS[s] = { title: c.title, icon: 'msg', w: 560, h: 640, convo: c.k, f,
+      face: cls => h('span', { class: 'ai ' + (f.img ? '' : 'sys ') + cls, style: { backgroundImage: f.img ? `url("${f.img.replace(/["\\\n]/g, encodeURIComponent)}")` : null, backgroundColor: f.img ? f.bg : null } }, f.img ? null : (c.title.replace(/^~/, '')[0] || '#').toUpperCase()) };
+    VIEWS[s] = (root, w) => VIEWS.messages(root, w, c.k);
+    for (const w of WM.wins.values()) if (w.kind === s && w.titleEl.textContent !== c.title) w.titleEl.textContent = c.title;
+  }
+  const sig = JSON.stringify(want.map(c => [c, SYS[iconKind(c.k)].f])), changed = iconSig && sig !== iconSig; iconSig = sig;
+  return changed;
+}
+on('msg', () => { if (syncIcons()) { renderTasks(); redrawApps(); } });
 /* how far this browser has announced messages (ms), kept between visits */
 let toldMs = 0;
 function toldAt(ms) {
@@ -724,6 +778,7 @@ function shareSheet(w, m) {
 /* ---------- the window ---------- */
 function openConvo(k) {
   if (k === VCHAT.nest) return openSys('chat');
+  if ([...WM.wins.values()].some(w => w.kind === iconKind(k))) return openSys(iconKind(k)); // it's open on its own
   const w = openSys('messages', { key: k });
   return w;
 }
@@ -794,11 +849,11 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   const sideList = h('div', { class: 'msl' });
   add(side, sideHead, sideList);
   const preview = k => { const d = k !== st.key && draftOf(k); if (d) return h('span', { class: 'mdr' }, 'Draft: ' + d.slice(0, 80)); const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() && p.kind !== '/chat/notice' ? 'You: ' : '') + plain(p.content) : ''; };
-  const row = (k, label) => {
+  const row = (k, from) => {
     const u = M.unread[k] || 0, kd = kindOf(k);
     return h('div', { class: 'mrow' + (st.key === k ? ' on' : '') + (u ? ' un' : ''), onclick: () => select(k), title: k, oncontextmenu: e => { e.preventDefault(); convoMenu(k, e.clientX, e.clientY); } },
       kd === 'dm' ? avatar(k, 'sm') : h('span', { class: 'kic' }, KICON[kd]),
-      h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, label || convoTitle(k), !isChan(k) && rec(k) ? h('span', { class: 'mago' }, ago(rec(k)).replace(/^\d+s$/, 'now')) : null), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
+      h('div', { class: 'grow mt' }, h('div', { class: 'ml' }, from ? h('span', { class: 'ell' }, convoTitle(k)) : convoTitle(k), from ? h('span', { class: 'mfrom ell' }, from) : null, !isChan(k) && rec(k) ? h('span', { class: 'mago' }, ago(rec(k)).replace(/^\d+s$/, 'now')) : null), kd === 'dm' || kd === 'club' || kd === 'chat' ? h('div', { class: 'mp' }, preview(k)) : null),
       levelOf(k) === 'hush' ? icon('belloff', 'mq') : null,
       u ? h('span', { class: 'mcount' + (M.loud[k] ? '' : ' q') }, u > 99 ? '99+' : u) : null);
   };
@@ -828,12 +883,20 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
           h('button', { class: 'btn', title: 'Decline', onclick: async () => { try { await CH.poke('groups', 'invite-decline', f); } catch { toast('Not declined', 'bad'); } setTimeout(msgLoad, 800); } }, icon('x'))));
       }
     }
+    // pinned, in the order they were. a channel is in its group below as well
+    const gname = f => (M.groups[f] && M.groups[f].meta && M.groups[f].meta.title) || f || '';
+    const top = M.pins.filter(k => !isFlag(k) && isConvo(k) && !invited(k) && match(k, gname(groupOf(k))) && shown(k));
+    if (top.length) {
+      out.push(secHead('pins', 'Pinned', top.reduce((a, k) => a + (M.unread[k] || 0), 0)));
+      if (!folds().has('pins') || st.q) top.forEach(k => out.push(row(k, isChan(k) ? gname(groupOf(k)) : '')));
+    }
     // direct
-    const direct = [...M.dms, ...Object.keys(M.clubs).filter(inClub)].filter(k => match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
+    const direct = [...M.dms, ...Object.keys(M.clubs).filter(inClub)].filter(k => !top.includes(k) && match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
     if (direct.length || !st.unread) out.push(secHead('dm', 'Direct', direct.reduce((a, k) => a + (M.unread[k] || 0), 0)));
     if (!folds().has('dm')) direct.forEach(k => out.push(row(k)));
-    // groups, most recent first
-    const gs = Object.entries(M.groups).sort((a, b) => grec(b[1]) - grec(a[1]));
+    // groups: pinned, then most recent first
+    const gpin = f => { const i = M.pins.indexOf(f); return i < 0 ? 1e6 : i; };
+    const gs = Object.entries(M.groups).sort((a, b) => gpin(a[0]) - gpin(b[0]) || grec(b[1]) - grec(a[1]));
     for (const [f, g] of gs) {
       const order = (g['section-order'] || []).flatMap(s => (g.sections && g.sections[s] && g.sections[s].order) || []);
       const chans = [...new Set([...order, ...Object.keys(g.channels || {})])].filter(n => g.channels[n] && shown(n) && (match(n, (g.meta && g.meta.title) || '')));
@@ -844,7 +907,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     }
     if (/^~[a-z-]{3,}$/.test(st.q) && isShip(st.q) && !M.dms.includes(st.q)) out.push(h('div', { class: 'mrow', onclick: () => { filt.value = st.q = ''; select(st.qs, true); } }, avatar(st.qs = st.q, 'sm'), h('div', { class: 'grow ml' }, 'Message ' + st.q)));
     if (st.unread && !st.q && !Object.keys(M.unread).some(k => M.unread[k] && isConvo(k))) out.push(h('div', { class: 'empty' }, 'All caught up'));
-    else if (out.length <= 1 && !direct.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
+    else if (out.length <= 1 && !direct.length && !top.length) out.push(h('div', { class: 'empty' }, st.q ? 'No matches' : 'No conversations yet'));
     // facts come in all the time: leave the list alone unless it really changed
     const sig = out.map(e => e.outerHTML).join('');
     if (sig === sideSig) return;
@@ -859,11 +922,12 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
       oncontextmenu: g ? e => { e.preventDefault(); groupMenu(id, g, e.clientX, e.clientY); } : null },
       h('span', { class: 'car' }, col ? '▸' : '▾'),
       g && g.meta && /^https:/.test(g.meta.image || '') ? h('span', { class: 'gimg', style: { backgroundImage: `url("${g.meta.image.replace(/"/g, '%22')}")` } }) : null,
-      h('span', { class: 'lbl grow ell' }, title), un ? h('span', { class: 'mcount' }, un) : null);
+      h('span', { class: 'lbl grow ell' }, title), g && M.pins.includes(id) ? icon('pin', 'mq') : null, un ? h('span', { class: 'mcount' }, un) : null);
   }
   function groupMenu(f, g, x, y) {
     menu(x, y, [{ head: (g.meta && g.meta.title) || f },
       canRun(f) ? { label: 'Manage', icon: 'gear', on: () => manage(f) } : null,
+      { label: M.pins.includes(f) ? 'Unpin from top' : 'Pin to top', icon: 'pin', on: () => pinTop(f, !M.pins.includes(f)) },
       { label: 'Mark all read', icon: 'check', on: () => Object.keys(g.channels || {}).forEach(markAllRead) },
       { label: 'Alerts…', icon: 'bell', on: () => levelMenu('group:' + f, x, y) },
       { label: 'Copy group ID', icon: 'copy', on: () => navigator.clipboard.writeText(f).then(() => toast('Copied', 'ok')) },
@@ -926,13 +990,15 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   async function leave(k) {
     const club = kindOf(k) === 'club';
     if (!await confirmAct(club ? `Leave ${convoTitle(k)}?` : `Remove your conversation with ${nick(k)}? The messages go from this ship; theirs stay.`)) return;
-    try { await answer(k, false); M.dms = M.dms.filter(x => x !== k); delete M.clubs[k]; delete M.convos[k]; delete M.heads[k]; keepDraft(k, ''); if (st.key === k) unselect(); setTimeout(msgLoad, 800); } catch { toast(club ? 'Not left' : 'Not removed', 'bad'); }
+    try { await answer(k, false); M.dms = M.dms.filter(x => x !== k); delete M.clubs[k]; delete M.convos[k]; delete M.heads[k]; keepDraft(k, ''); if (M.pins.includes(k)) pinTop(k, false); if (hasIcon(k)) pinIcon(k, false); if (st.key === k && !solo) unselect(); setTimeout(msgLoad, 800); } catch { toast(club ? 'Not left' : 'Not removed', 'bad'); }
   }
   function unselect() { if (held) shows(held, false, w.widget); held = null; st.key = null; st.thread = null; w.opts = {}; frame = null; watchKey(); pane.classList.remove('in'); drawSide(); drawMain(); drawPeople(); }
   function convoMenu(k, x, y) {
     const kd = kindOf(k), f = isChan(k) && groupOf(k), c = M.clubs[k];
     menu(x, y, [
       M.unread[k] ? { label: 'Mark all read', icon: 'check', on: () => markAllRead(k) } : null,
+      isConvo(k) && !invited(k) ? { label: M.pins.includes(k) ? 'Unpin from top' : 'Pin to top', icon: 'pin', on: () => pinTop(k, !M.pins.includes(k)) } : null,
+      isConvo(k) && !invited(k) && k !== VCHAT.nest ? { label: hasIcon(k) ? 'Unpin from Vantage' : 'Pin to Vantage', icon: 'grid', on: () => pinIcon(k, !hasIcon(k)) } : null,
       { label: 'Alerts…', icon: 'bell', on: () => levelMenu(k, x, y) },
       k === st.key ? { label: 'Refresh', icon: 'refresh', on: () => loadConvo(k) } : null,
       kd === 'dm' && k !== our() ? { label: 'Their apps', icon: 'store', on: () => openSys('center', { tab: 'get', ship: k }) } : null,
@@ -987,17 +1053,17 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     clear(el, n ? h('button', { class: 'btn', title: 'Open the thread', onclick: nextThread }, n + ' new ' + (n === 1 ? 'reply' : 'replies')) : null);
   }
   // renamed, someone joined: the header says so without waiting for a message
-  const headSig = k => convoTitle(k) + '|' + (kindOf(k) === 'club' ? ((M.clubs[k] || {}).team || []).length : '');
+  const headSig = k => convoTitle(k) + '|' + (kindOf(k) === 'club' ? ((M.clubs[k] || {}).team || []).length : isChan(k) ? convoFace(k).img : '');
   function drawMain() {
     const my = ++drawId; typed = document.activeElement;
     const k = st.key;
     if (!k) return clear(main, M.ready ? h('div', { class: 'empty', style: { margin: 'auto' } }, 'Pick a conversation') : busy());
     const kd = kindOf(k), c = M.convos[k];
-    const g = isChan(k) && M.groups[groupOf(k)]; st.head = headSig(k);
+    const g = isChan(k) && M.groups[groupOf(k)], face = g && convoFace(k).img; st.head = headSig(k); // the list has the # that says it's a channel
     const head = h('div', { class: 'mhead' },
       solo ? null : h('button', { class: 'wb sidebtn' + (st.wide ? ' acc' : ''), title: st.wide ? 'Show the list' : 'Hide the list', onclick: toggleSide }, icon('side')),
       solo ? null : h('button', { class: 'wb back', title: 'Back', onclick: () => pane.classList.remove('in') }, '‹'),
-      kd === 'dm' ? avatar(k) : h('span', { class: 'kic big' }, KICON[kd]),
+      kd === 'dm' ? avatar(k) : face ? h('span', { class: 'mav', style: { backgroundImage: `url("${face.replace(/["\\\n]/g, encodeURIComponent)}")` } }) : h('span', { class: 'kic big' }, KICON[kd]),
       h('div', { class: 'grow mhn' }, h('div', { class: 'mtitle' }, convoTitle(k)),
         h('div', { class: 'faint mono', style: { fontSize: '10px' } }, kd === 'dm' ? k : kd === 'club' ? plural(((M.clubs[k] || {}).team || []).length, 'member') : ((g && g.meta && g.meta.title) || groupOf(k) || (k === VCHAT.nest ? VCHAT.group : k.split('/')[1])) + ' · ' + { chat: 'chat', diary: 'notebook', heap: 'gallery' }[kd])),
       h('span', { class: 'mth' }),
@@ -1496,7 +1562,7 @@ function createGroup() {
 setTimeout(() => { if (typeof S !== 'undefined' && S.L) msgLoad().catch(() => { }); }, 2500);
 /* what the stream may have missed: everything after a reconnect, else what's on screen
    and what's unread, on coming back and now and then, in the background too */
-const catchUp = () => { if (!M.ready) return; msgActivity(); headsSoon(); for (const k of M.open) loadConvo(k, false, true); };
+const catchUp = () => { if (!M.ready) return; msgActivity(); headsSoon(); msgPins(); for (const k of M.open) loadConvo(k, false, true); };
 on('resync', () => { if (!M.ready) return; msgLoad().catch(() => { }); for (const k of M.open) loadConvo(k, false, true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
 setInterval(catchUp, 60e3);

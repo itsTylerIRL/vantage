@@ -174,6 +174,8 @@ const SYS = {
 /* the order people meet them in: talk, get apps, find things, yourself, the machine. settings
    is always last, whatever else is moved */
 const SYSORDER = ['messages', 'chat', 'center', 'explorer', 'storage', 'idcard', 'visitors', 'terminal', 'monitor', 'settings'].map(k => 'sys:' + k), LAST = 'sys:settings';
+/* conversations pinned to Vantage (messages.js) sit after Vantage Chat */
+const sysOrder = () => { const o = [...SYSORDER]; o.splice(o.indexOf('sys:chat') + 1, 0, ...Object.keys(SYS).filter(k => SYS[k].convo).map(k => 'sys:' + k)); return o; };
 const ACCENTS = ['#8be9fd', '#50fa7b', '#ffb86c', '#ff79c6', '#bd93f9', '#ff5555', '#f1fa8c', '#eaeaea'];
 const WALLS = ['isoline', 'image', 'shuffle', 'none'];
 const DEF_ACCENT = '#8be9fd';
@@ -284,7 +286,7 @@ const pale = c => { const n = parseInt(c, 16); return (n >> 16 & 255) * .3 + (n 
 function appIcon(key, cls = '') {
   const a = appInfo(key);
   if (!a) return h('span', { class: 'ai ' + cls, style: { background: '#333' } }, '?');
-  if (a.sys) return h('span', { class: 'ai sys ' + cls }, icon(a.icon));
+  if (a.sys) return SYS[a.sys].face ? SYS[a.sys].face(cls) : h('span', { class: 'ai sys ' + cls }, icon(a.icon));
   const bg = (a.color || '26323e').padStart(6, '0');
   const el = h('span', { class: 'ai ' + cls, style: { backgroundColor: '#' + bg, color: pale(bg) ? '#10181e' : null } });
   const put = u => { el.style.backgroundImage = `url("${u.replace(/["\\\n]/g, c => encodeURIComponent(c))}")`; el.textContent = ''; };
@@ -355,6 +357,7 @@ async function syncLayout() {
     S.L = Object.assign(defLayout(), r);
     S.L.devices = Object.assign({}, r.devices, { [DEVKEY]: mine });
     S.L.prefs = Object.assign(defLayout().prefs, r.prefs || {});
+    if (typeof syncIcons === 'function') syncIcons();
     applyPrefs(); renderWidgets(); renderTasks(); renderTray();
     const apps = () => { if (!held('apps', apps)) redrawApps(); }; apps();
   } catch { }
@@ -992,6 +995,7 @@ function renderTasks() {
   UNREAD = unreadBy();
   if (typeof msgUnreadTotal === 'function') UNREAD['sys:messages'] = msgUnreadTotal();
   if (SYS.chat) UNREAD['sys:chat'] = M.loud[VCHAT.nest] || 0;
+  for (const k in SYS) if (SYS[k].convo) UNREAD['sys:' + k] = M.loud[SYS[k].convo] || 0;
   const groups = new Map();
   for (const k of S.L.pinned) if (appInfo(k)) groups.set(k, []);
   for (const w of [...WM.wins.values()].sort((a, b) => a.id < b.id ? -1 : 1)) {
@@ -1039,6 +1043,7 @@ function taskClick(k, ws, btn) {
   ]);
   popEl.style.top = Math.max(4, r.top - popEl.offsetHeight - 6) + 'px';
 }
+const unpinItem = a => a.sys && SYS[a.sys].convo ? { label: 'Unpin from Vantage', icon: 'x', on: () => pinIcon(SYS[a.sys].convo, false) } : null;
 function taskMenu(k, ws, x, y) {
   const a = appInfo(k);
   menu(x, y - 10, [
@@ -1048,8 +1053,9 @@ function taskMenu(k, ws, x, y) {
     !a.sys ? { label: 'Open in new tab', icon: 'pop', on: () => window.open(a.href, '_blank', 'noopener') } : null,
     !a.sys ? { label: 'Inspect', icon: 'info', on: () => inspect(k) } : null,
     !a.sys && isUpdated(k) ? { label: 'What changed', icon: 'bolt', on: () => { markSeen(k); whatChanged(k); } } : null,
-    UNREAD[k] ? { label: `Mark ${UNREAD[k]} read`, icon: 'check', on: () => sawDesk(k) } : null,
+    UNREAD[k] ? { label: `Mark ${UNREAD[k]} read`, icon: 'check', on: () => a.sys && SYS[a.sys].convo ? markAllRead(SYS[a.sys].convo) : sawDesk(k) } : null,
     { label: isPinned(k) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => togglePin(k) },
+    unpinItem(a),
     ws.length ? '-' : null,
     ws.length ? { label: ws.length > 1 ? `Close ${ws.length} windows` : 'Close window', icon: 'x', danger: true, on: () => ws.forEach(closeWin) } : null,
   ]);
@@ -1378,9 +1384,9 @@ const redrawApps = () => { if (LAUNCH) LAUNCH.draw(); if (inMobile()) renderMobi
 function orderOf(sec) {
   const hp = homePref(); if (sec !== 'system') return hp[sec];
   const o = [...hp.system], tucked = new Set(Object.values(hp.dirs).flatMap(d => d.keys));
-  SYSORDER.forEach((k, i) => {
+  sysOrder().forEach((k, i, all) => {
     if (o.includes(k) || tucked.has(k)) return;
-    const before = SYSORDER.slice(0, i).reverse().find(x => o.includes(x));
+    const before = all.slice(0, i).reverse().find(x => o.includes(x));
     let at = before ? o.indexOf(before) + 1 : 0; if (!before) while (at < o.length && o[at].startsWith('dir:')) at++;
     o.splice(at, 0, k);
   });
@@ -1663,6 +1669,7 @@ function tileMenu(a, x, y, dir) {
     a.desk ? { label: 'Open in new tab', icon: 'pop', on: () => window.open(a.href, '_blank', 'noopener') } : null,
     a.desk ? { label: 'Inspect', icon: 'info', on: () => { closeLauncher(); inspect(a.desk); } } : null,
     { label: isPinned(a.key) ? 'Unpin from taskbar' : 'Pin to taskbar', icon: 'pin', on: () => { togglePin(a.key); LAUNCH && LAUNCH.draw(); } },
+    unpinItem(a),
     a.desk && isUpdated(a.desk) ? { label: 'What changed', icon: 'bolt', on: () => { closeLauncher(); markSeen(a.desk); whatChanged(a.desk); } } : null,
     a.desk ? { label: S.L.prefs.hidden.includes(a.desk) ? 'Show in launcher' : 'Hide from launcher', icon: 'eyeoff', on: () => { toggleList('hidden', a.desk); LAUNCH && LAUNCH.draw(); } } : null,
     dir ? { label: 'Take out of folder', icon: 'up', on: () => outOfDir(dir, a.key) } : homePref()[a.sys ? 'system' : 'apps'].length ? { label: a.sys ? 'Default order' : 'Sort A–Z', icon: 'grid', on: () => resetOrder(a.sys ? 'system' : 'apps') } : null,
@@ -2952,6 +2959,7 @@ async function boot() {
   // the ship can answer before the scripts after this one (messages, terminal...) are in
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r));
   if (!L) { S.L.widgets = defWidgets(); saveLayout(); }
+  if (typeof syncIcons === 'function') syncIcons();
   S.L.pinned = S.L.pinned.filter(k => k.startsWith('sys:') || S.byDesk[k]);
   renderWidgets(); renderTasks(); renderTray(); loadAppWidgets();
   if (S.vitals) $('#wallmark').textContent = 'VANTAGE · ' + S.vitals.ship.toUpperCase() + ' · ' + S.vitals.kernel.join(' ').toUpperCase();
