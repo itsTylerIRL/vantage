@@ -40,7 +40,7 @@ const tell = m => { if (parent !== window) parent.postMessage(m, location.origin
 tell({ vantage: 'app', can: ['go'] });
 ```
 
-Vantage replies `{ vantage: 'app', can: [...] }` with what it can do: `media`, `open`, and `share` if Tlon is installed. Only show a share button once you've heard `share`.
+Vantage replies `{ vantage: 'app', can: [...] }` with what it can do: `media`, `open`, and `share` and `message` if Tlon is installed. Only show a share button once you've heard `share`.
 
 ### Moving to another page
 
@@ -53,6 +53,10 @@ With `can: ['theme']`, Vantage sends `{ vantage: 'theme', light, vars }` straigh
 ### Opening another app
 
 `tell({ vantage: 'open', desk: 'calendar', path: '/apps/calendar' })` opens an installed app in a window of its own.
+
+### Messaging someone
+
+`tell({ vantage: 'message', ship: '~sampel-palnet' })` opens a DM with them in Messages. Nothing is sent until the user writes something.
 
 ### What's playing
 

@@ -99,6 +99,7 @@ function profile(ship, at) {
       h('button', { class: 'btn pri', onclick: go(() => openConvo(ship)) }, icon('msg'), 'Message'),
       !me && S.byDesk.pals && PALS.ok ? h('button', { class: 'btn', disabled: !!pal, onclick: go(async () => { try { await CH.poke('pals', 'pals-command', { meet: { ship: ship.slice(1), in: [] } }); toast('Added to pals', 'ok'); setTimeout(loadPals, 800); } catch { toast('Not added', 'bad'); } }) }, icon('users'), pal ? (pal.mutual ? 'Pals' : 'Pending') : 'Add pal') : null,
       S.byDesk.id ? h('button', { class: 'btn', onclick: go(() => openSys('idcard', { ship })) }, icon('idcard'), 'ID') : null,
+      S.byDesk.sextant && launchable(S.byDesk.sextant) ? h('button', { class: 'btn', onclick: go(() => openAt('sextant', '/apps/sextant?info#/' + ship)) }, icon('net'), 'Sextant') : null,
       !me ? h('button', { class: 'btn', onclick: go(() => openSys('center', { tab: 'get', ship })) }, icon('store'), 'Apps') : null));
   const r = at.getBoundingClientRect(); openPop(el, r.left, r.bottom + 4);
 }

@@ -1961,9 +1961,10 @@ addEventListener('message', e => {
   const w = appWin(e.source);
   if (w) {
     const m = e.data;
-    if (m.vantage === 'app') { dropApp(w); w.can = Array.isArray(m.can) ? m.can : []; tellApp(w, { vantage: 'app', can: ['media', 'open', ...(typeof shareSheet === 'function' && S.byDesk.groups ? ['share'] : [])] }); if (w.can.includes('theme')) tellApp(w, themeMsg()); }
+    if (m.vantage === 'app') { dropApp(w); w.can = Array.isArray(m.can) ? m.can : []; tellApp(w, { vantage: 'app', can: ['media', 'open', ...(typeof shareSheet === 'function' && S.byDesk.groups ? ['share', 'message'] : [])] }); if (w.can.includes('theme')) tellApp(w, themeMsg()); }
     else if (m.vantage === 'media' && w.can) setMedia(w, m.media);
     else if (m.vantage === 'open' && w.can && isLocal(m.path) && S.byDesk[m.desk]) openAt(m.desk, m.path);
+    else if (m.vantage === 'message' && w.can && typeof openConvo === 'function' && /^~[a-z-]{3,}$/.test(m.ship)) openConvo(m.ship);
     else if (m.vantage === 'share' && w.can && typeof shareSheet === 'function') shareSheet(w, m);
     return;
   }
