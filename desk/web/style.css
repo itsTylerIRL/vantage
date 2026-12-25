@@ -965,6 +965,8 @@ body.mobile button.chip { height: 28px; padding: 0 10px; }
 /* alerts */
 .away label { min-height: 22px; }
 .ph.away { height: auto; padding-top: 5px; padding-bottom: 5px; border-top: 1px solid var(--line); border-bottom: 0; }
+.mpins.sorting { user-select: none; } .mpins.sorting .mrow { transition: transform .15s ease-out; cursor: grabbing; }
+.mpins .mrow.lift { transition: none; position: relative; z-index: 1; background: var(--panel3); box-shadow: 0 4px 16px rgb(0 0 0 / .4); }
 .mfrom { font: 400 10px var(--mono); color: var(--faint); min-width: 0; flex: 0 1 auto; }
 :is(.mrow, .msec) .mq { width: 12px; height: 12px; flex: none; color: var(--faint); }
 .mcount.q { background: none; color: var(--dim); box-shadow: none; }

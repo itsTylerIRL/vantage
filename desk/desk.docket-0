@@ -2,7 +2,7 @@
     info+'A desktop for your ship: windows, a launcher, a taskbar and tray, widgets, and an inspector for every desk (details, agents, access, files and history).'
     color+0xff.ffff
     image+'https://raw.githubusercontent.com/nosfyl/vantage/main/desk/web/icon.svg'
-    version+[0 7 22]
+    version+[0 7 23]
     website+'https://github.com/nosfyl/vantage'
     license+'MIT'
     base+'vantage'

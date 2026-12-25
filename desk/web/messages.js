@@ -244,6 +244,58 @@ async function pinTop(k, yes) {
   try { await CH.poke('groups-ui', 'ui-action', { pins: { [yes ? 'add' : 'del']: k } }); } catch { M.pins = was; emit('msg'); toast(yes ? 'Not pinned' : 'Not unpinned', 'bad'); }
   pinning++;
 }
+async function pinOrder(ks) { // some of the pins, in a new order. the rest keep their places
+  const was = M.pins, on = new Set(ks); let i = 0; pinning++;
+  M.pins = was.map(k => on.has(k) ? ks[i++] : k); emit('msg');
+  try { await CH.poke('groups-ui', 'ui-action', { pins: { 'set-order': ks } }); } catch { M.pins = was; emit('msg'); toast('Not moved', 'bad'); }
+  pinning++;
+}
+/* drag rows up and down inside a .mpins. like tiles in the launcher (sortable in app.js): a mouse
+   just drags, a finger holds first, Esc puts it back */
+function sortRows(root, done) {
+  let P = null;
+  const lay = () => {
+    const dy = P.cy - P.y + root.scrollTop - P.s, c = P.mid[P.from] + dy;
+    P.el.style.transform = `translateY(${dy}px)`;
+    P.to = P.from + P.mid.filter((m, i) => i > P.from && c > m).length - P.mid.filter((m, i) => i < P.from && c < m).length;
+    P.rows.forEach((r, i) => { if (r !== P.el) r.style.transform = i > P.from && i <= P.to ? `translateY(${-P.h}px)` : i < P.from && i >= P.to ? `translateY(${P.h}px)` : ''; });
+  };
+  const start = () => {
+    closePop(); clearTimeout(HOLD.t); HOLD.on = true; // nothing redraws until the drop
+    P.on = true; P.rows = [...P.el.parentElement.children]; P.from = P.to = P.rows.indexOf(P.el); P.h = P.el.offsetHeight; P.s = root.scrollTop;
+    P.mid = P.rows.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
+    P.el.parentElement.classList.add('sorting'); P.el.classList.add('lift'); dropBack = () => end(false);
+  };
+  const end = keep => {
+    const p = P; P = null;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
+    if (!p.on) return;
+    dropBack = null; p.el.parentElement && p.el.parentElement.classList.remove('sorting'); p.el.classList.remove('lift'); p.rows.forEach(r => { r.style.transform = ''; });
+    LP.eat = true; setTimeout(() => { LP.eat = false; }, 60); // the click that ends a drag opens nothing
+    letGo();
+    if (keep && p.to !== p.from) { const ks = p.rows.map(r => r.title); ks.splice(p.to, 0, ks.splice(p.from, 1)[0]); done(ks); }
+  };
+  const move = e => {
+    if (e.pointerId !== P.id) return;
+    if (!P.el.isConnected || (!P.touch && !e.buttons)) return end(false);
+    P.cy = e.clientY;
+    if (!P.on) {
+      const far = Math.hypot(e.clientX - P.x, e.clientY - P.y);
+      if (P.touch && !LP.eat) { if (far > 10) end(false); return; } // a scroll
+      if (far < (P.touch ? 10 : 5)) return;
+      start();
+    }
+    lay();
+  };
+  const up = e => { if (e.pointerId === P.id) end(true); }, cancel = e => { if (e.pointerId === P.id) end(false); };
+  root.addEventListener('pointerdown', e => {
+    if (P || !e.isPrimary || e.button) return;
+    const el = e.target.closest('.mpins > .mrow'); if (!el || el.parentElement.children.length < 2) return;
+    P = { el, id: e.pointerId, touch: e.pointerType === 'touch', x: e.clientX, y: e.clientY, cy: e.clientY };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
+  });
+  root.addEventListener('touchmove', e => { if (P && (P.on || LP.eat) && e.cancelable) e.preventDefault(); }, { passive: false });
+}
 const hasIcon = k => (S.L.prefs.convos || []).some(c => c.k === k), iconKind = k => 'c:' + k;
 function pinIcon(k, yes) {
   const L = S.L, key = 'sys:' + iconKind(k), rest = (L.prefs.convos || []).filter(c => c.k !== k), hp = homePref();
@@ -847,7 +899,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
   const sideHead = h('div', { class: 'msh' }, filt, only,
     h('button', { class: 'wb', title: 'New message', onclick: e => newMenu(e.currentTarget) }, icon('plus')));
   const sideList = h('div', { class: 'msl' });
-  add(side, sideHead, sideList);
+  add(side, sideHead, sideList); sortRows(sideList, pinOrder);
   const preview = k => { const d = k !== st.key && draftOf(k); if (d) return h('span', { class: 'mdr' }, 'Draft: ' + d.slice(0, 80)); const x = M.heads[k]; if (!x || !x.latest) return ''; const p = norm(x.latest, ''); return p ? (p.author === our() && p.kind !== '/chat/notice' ? 'You: ' : '') + plain(p.content) : ''; };
   const row = (k, from) => {
     const u = M.unread[k] || 0, kd = kindOf(k);
@@ -888,7 +940,7 @@ VIEWS.messages = (root, w, solo) => { // solo: only ever this conversation
     const top = M.pins.filter(k => !isFlag(k) && isConvo(k) && !invited(k) && match(k, gname(groupOf(k))) && shown(k));
     if (top.length) {
       out.push(secHead('pins', 'Pinned', top.reduce((a, k) => a + (M.unread[k] || 0), 0)));
-      if (!folds().has('pins') || st.q) top.forEach(k => out.push(row(k, isChan(k) ? gname(groupOf(k)) : '')));
+      if (!folds().has('pins') || st.q) out.push(h('div', { class: 'mpins' }, top.map(k => row(k, isChan(k) ? gname(groupOf(k)) : ''))));
     }
     // direct
     const direct = [...M.dms, ...Object.keys(M.clubs).filter(inClub)].filter(k => !top.includes(k) && match(k) && shown(k)).sort((a, b) => rec(b) - rec(a));
